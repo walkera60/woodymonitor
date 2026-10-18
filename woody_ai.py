@@ -37,11 +37,26 @@ RANGES = {"indoor_temp": (5, 40), "outside_temp": (-40, 50),
           "oxygen": (0, 25), "power": (0, 100), "power_kW": (0, 30)}
 SECRET_FIELDS = ("gemini_api_key", "smtp_password")
 
+# WOODY_AI_SCHEDULER_V1
+DEFAULTS.update({
+    "schedule_enabled": False,
+    "schedule_weekday": 0,
+    "schedule_time": "08:00",
+    "schedule_interval_days": 7,
+    "schedule_anchor_date": None,
+    "schedule_last_slot": None,
+    "schedule_last_started": None,
+})
+
 class SettingsUpdate(BaseModel):
+    schedule_enabled: bool | None = None
+    schedule_weekday: int | None = Field(None, ge=0, le=6)
+    schedule_time: str | None = None
+    schedule_interval_days: int | None = Field(None, ge=1, le=365)
     enabled: bool | None = None
     gemini_api_key: str | None = None
     gemini_model: str | None = None
-    analysis_days: int | None = Field(None, ge=1, le=30)
+    analysis_days: int | None = Field(None, ge=0, le=365)
     target_indoor_temp: float | None = Field(None, ge=10, le=30)
     email_enabled: bool | None = None
     email_to: str | None = None
@@ -690,10 +705,15 @@ def _heat_demand_analysis(days):
     return result
 
 
+from woody_ai_history import long_term_history
+
 def payload(days, target):
-    data,rejected=fetch(days)
+    history_days = None if days == 0 else days
+    history = long_term_history(history_days)
+    detailed_days = 7 if days == 0 else min(days, 7)
+    data,rejected=fetch(detailed_days)
     if not data["indoor_temp"]:raise RuntimeError("Ingen gyldige indendørstemperaturer. Kontroller HA-sensoren.")
-    heat_demand = _heat_demand_analysis(days)
+    heat_demand = _heat_demand_analysis(detailed_days)
     b={p:buckets(rows) for p,rows in data.items() if p!="feeder_time"}
     times=sorted(set().union(*(set(x) for x in b.values())))
     timeline=[]
@@ -715,7 +735,7 @@ def payload(days, target):
         quality.append("O2 er næsten konstant under aktiv fyrdrift; kan ikke bruges til forbrændingsdiagnose uden sensorverifikation.")
     daily=defaultdict(list)
     for t,v in b["indoor_temp"].items():daily[t.date().isoformat()].append(v)
-    return {"period_days":days,"target_indoor_temp_c":target,"timezone":"Europe/Copenhagen",
+    return {"period_days":days,"detailed_period_days":detailed_days,"long_term_history":history,"target_indoor_temp_c":target,"timezone":"Europe/Copenhagen",
       "statistics":{p:stats(rows) for p,rows in data.items()},"rejected_samples":rejected,
       "indoor_daily":{d:{"min":round(min(v),2),"max":round(max(v),2)} for d,v in daily.items()},
       "feeder_runtime_delta_seconds":round(delta,2),"feeder_excluded_intervals":excluded,
@@ -727,7 +747,7 @@ def payload(days, target):
       "limitations":["15-minutters middelværdier er ikke samtidige råmålinger.",
       "Manglende intervaller må ikke interpoleres til sikre observationer.",
       "Kedelopvarmning beviser ikke rumopvarmning; varmtvandskilde er ikke identificeret.",
-      "En uge i september dokumenterer ikke vinterens varmebehov.",
+      "Korttidsanalysen dækker højst 7 dage; langtidsdata har særskilt dækning.",
       "Ingen automatisk styring eller ændring af sikkerhedsindstillinger."]}
 
 def prompt(d):
@@ -1762,10 +1782,23 @@ def update_settings(update: SettingsUpdate):
         raise HTTPException(400, "Ugyldigt modelnavn.")
     with LOCK:
         d = load()
+        previous_schedule = {k: d.get(k) for k in ("schedule_enabled", "schedule_weekday", "schedule_time", "schedule_interval_days")}
         for k,v in changes.items():
             if k in SECRET_FIELDS and not v:
                 continue
             d[k] = v
+        if any(k in changes and changes[k] != previous_schedule[k] for k in ("schedule_enabled", "schedule_weekday",
+                                      "schedule_time", "schedule_interval_days")):
+            from datetime import datetime
+            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", d.get("schedule_time", "")):
+                raise HTTPException(400, "Klokkeslæt skal være HH:MM.")
+            if d.get("schedule_enabled") and not (
+                    d.get("enabled") and d.get("gemini_api_key")
+                    and d.get("email_to") and d.get("smtp_host") and d.get("smtp_from")):
+                raise HTTPException(400, "Aktivér AI og udfyld Gemini, modtager og SMTP før automatisk rapport.")
+            d["schedule_anchor_date"] = None
+            d["schedule_anchor_date"] = _schedule_anchor(d, datetime.now(TZ)).isoformat()
+            d["schedule_last_slot"] = None
         save(d)
     return {"ok": True, "settings": public(d)}
 
@@ -1786,6 +1819,87 @@ def report():
     if not REPORT.exists():
         raise HTTPException(404, "Ingen rapport endnu.")
     return {"ok": True, "report": REPORT.read_text()}
+
+
+# WOODY_AI_SCHEDULER_V1: Persistent local-time scheduler.
+def _schedule_anchor(s, now):
+    from datetime import date, timedelta
+    raw = s.get("schedule_anchor_date")
+    if raw:
+        try:
+            return date.fromisoformat(raw)
+        except (ValueError, TypeError):
+            pass
+    weekday = int(s.get("schedule_weekday", 0))
+    d = now.date() + timedelta(days=(weekday - now.weekday()) % 7)
+    hh, mm = map(int, s.get("schedule_time", "08:00").split(":"))
+    if d == now.date() and (now.hour, now.minute) >= (hh, mm):
+        d += timedelta(days=7)
+    return d
+
+def _schedule_slot(s, now, next_only=False):
+    from datetime import datetime, timedelta
+    anchor = _schedule_anchor(s, now)
+    hh, mm = map(int, s.get("schedule_time", "08:00").split(":"))
+    interval = max(1, int(s.get("schedule_interval_days", 7)))
+    if now.date() < anchor:
+        n = 0
+    else:
+        n = (now.date() - anchor).days // interval
+    slot_date = anchor + timedelta(days=n * interval)
+    slot = datetime.combine(slot_date, datetime.min.time(), tzinfo=TZ).replace(hour=hh, minute=mm)
+    if next_only and (slot <= now or slot.isoformat() == s.get("schedule_last_slot")):
+        slot = datetime.combine(slot_date + timedelta(days=interval), datetime.min.time(), tzinfo=TZ).replace(hour=hh, minute=mm)
+    return slot
+
+def _schedule_loop():
+    import time
+    from datetime import datetime
+    while True:
+        try:
+            now = datetime.now(TZ)
+            with LOCK:
+                s = load()
+                if s.get("schedule_enabled"):
+                    slot = _schedule_slot(s, now)
+                    slot_id = slot.isoformat()
+                    if (slot <= now and slot_id != s.get("schedule_last_slot")
+                            and JOB.get("state") != "running"):
+                        if not (s.get("enabled") and s.get("gemini_api_key")
+                                and s.get("email_to") and s.get("smtp_host")
+                                and s.get("smtp_from")):
+                            # Missing configuration: leave slot pending until corrected.
+                            pass
+                        else:
+                            # Claim BEFORE starting worker: no duplicate on restart.
+                            s["schedule_last_slot"] = slot_id
+                            s["schedule_last_started"] = stamp()
+                            save(s)
+                            job_settings = dict(s)
+                            job_settings["email_enabled"] = True
+                            JOB.update(state="running", message="Automatisk AI-rapport: indlæser historik…",
+                                       started_at=stamp(), finished_at=None)
+                            threading.Thread(target=worker, args=(job_settings,),
+                                             daemon=True, name="woody-ai-scheduled").start()
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Woody AI scheduler fejl")
+        time.sleep(30)
+
+@router.on_event("startup")
+def _start_ai_scheduler():
+    threading.Thread(target=_schedule_loop, daemon=True, name="woody-ai-scheduler").start()
+
+@router.get("/schedule")
+def get_ai_schedule():
+    from datetime import datetime
+    s = load()
+    now = datetime.now(TZ)
+    return {"ok": True, "enabled": s.get("schedule_enabled", False),
+            "next_run": _schedule_slot(s, now, next_only=True).isoformat(),
+            "last_slot": s.get("schedule_last_slot"),
+            "last_started": s.get("schedule_last_started"),
+            "last_email": s.get("last_email")}
 
 @router.post("/analyze")
 def analyze():

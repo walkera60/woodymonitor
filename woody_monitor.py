@@ -15,7 +15,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 
 from fastapi import FastAPI, Query, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
@@ -1750,25 +1750,32 @@ def load_feeder_calibration():
 
 
 def save_feeder_calibration():
+    """Atomically and durably persist feeder calibration."""
+    import os
 
     path = Path(FEEDER_SETTINGS_FILE)
-
-    path.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
 
-    with temporary.open("w") as f:
+    try:
+        with temporary.open("w") as f:
+            json.dump(feeder_calibration, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
 
-        json.dump(
-            feeder_calibration,
-            f,
-            indent=2
-        )
+        os.replace(temporary, path)
 
-    temporary.replace(path)
+        try:
+            fd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def get_feeder_calibration():
@@ -2382,6 +2389,7 @@ def get_cleaning_settings():
         return dict(cleaning_settings)
 
 
+
 # ============================================================
 # ADVANCED TIMER
 # ============================================================
@@ -2389,6 +2397,7 @@ def get_cleaning_settings():
 ADVANCED_TIMER_FILE = str(
     BASE_DIR / "data" / "advanced_timer.json"
 )
+
 
 advanced_timer_lock = threading.Lock()
 
@@ -3267,6 +3276,17 @@ def get_system_info():
 
     wifi_seconds = _wifi_uptime_seconds("wlan0")
 
+    try:
+        import subprocess
+        wifi_ssid = subprocess.run(
+            ["iwgetid", "-r"],
+            capture_output=True,
+            text=True,
+            timeout=3
+        ).stdout.strip() or None
+    except Exception:
+        wifi_ssid = None
+
     return {
         "system_uptime": _format_duration(
             system_uptime_seconds
@@ -3275,6 +3295,7 @@ def get_system_info():
             system_uptime_seconds
         ),
         "last_boot": boot_time.isoformat(),
+        "wifi_ssid": wifi_ssid,
         "wifi_uptime": (
             _format_duration(wifi_seconds)
             if wifi_seconds is not None
@@ -7728,6 +7749,157 @@ def get_timezone_list():
 # API: FEEDER CALIBRATION
 # ============================================================
 
+@app.get("/api/v1/settings/feeder/session")
+def get_feeder_session_status():
+    import feeder_session as fs
+
+    with state_lock:
+        connected = live_data["connected"]
+        timestamp = live_data["timestamp"]
+        values = dict(live_data["values"])
+
+    counter = fs.valid_counter(connected, timestamp, values)
+    session = fs.load()
+
+    result = {
+        "active": session is not None,
+        "live_valid": counter is not None,
+        "session": session,
+        "calculation": None,
+        "error": None
+    }
+
+    if session and session.get("invalid_reason"):
+        result["error"] = session["invalid_reason"]
+    elif session and counter is not None:
+        try:
+            fs.validate_session(
+                session, counter,
+                get_feeder_calibration()["grams"]
+            )
+            result["calculation"] = fs.calculate(session, counter)
+        except (ValueError, KeyError, TypeError) as exc:
+            result["error"] = str(exc)
+    elif session:
+        result["error"] = "Live data unavailable or stale"
+
+    return result
+
+
+@app.post("/api/v1/settings/feeder/session/start")
+def start_feeder_session(
+    content_kg: float = Query(..., gt=0, le=5000)
+):
+    import feeder_session as fs
+
+    with state_lock:
+        counter = fs.valid_counter(
+            live_data["connected"],
+            live_data["timestamp"],
+            live_data["values"]
+        )
+
+    if counter is None:
+        raise HTTPException(409, "Live feeder data unavailable")
+
+    grams = get_feeder_calibration()["grams"]
+
+    with fs.LOCK:
+        if fs.load() is not None:
+            raise HTTPException(409, "Calibration already active")
+        return fs.start(content_kg, counter, grams)
+
+
+@app.post("/api/v1/settings/feeder/session/reset")
+def reset_feeder_session():
+    import feeder_session as fs
+    with fs.LOCK:
+        fs.reset()
+    return {"active": False, "reset": True}
+
+
+@app.get("/api/v1/settings/feeder/session/preview")
+def preview_feeder_session(
+    actual_kg: float = Query(..., ge=0, le=5000)
+):
+    import feeder_session as fs
+    session = fs.load()
+    if session is None:
+        raise HTTPException(409, "No active calibration")
+
+    with state_lock:
+        counter = fs.valid_counter(
+            live_data["connected"],
+            live_data["timestamp"],
+            live_data["values"]
+        )
+
+    if counter is None:
+        raise HTTPException(409, "Live data unavailable")
+
+    try:
+        fs.validate_session(
+            session, counter,
+            get_feeder_calibration()["grams"]
+        )
+        grams = fs.corrected_output(session, counter, actual_kg)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(409, str(exc))
+
+    return {"corrected_grams": grams, "seconds": 360}
+
+
+@app.post("/api/v1/settings/feeder/session/apply")
+def apply_feeder_session(
+    actual_kg: float = Query(..., ge=0, le=5000),
+    confirm_no_refill: bool = Query(False)
+):
+    import feeder_session as fs
+    if not confirm_no_refill:
+        raise HTTPException(400, "Confirm no unregistered refill")
+    with fs.LOCK:
+        session = fs.load()
+        if session is None:
+            raise HTTPException(409, "No active calibration")
+        with state_lock:
+            counter = fs.valid_counter(
+                live_data["connected"],
+                live_data["timestamp"],
+                live_data["values"]
+            )
+        if counter is None:
+            raise HTTPException(409, "Live data unavailable")
+        try:
+            fs.validate_session(
+                session, counter, get_feeder_calibration()["grams"]
+            )
+            grams = fs.corrected_output(session, counter, actual_kg)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(409, str(exc))
+        with feeder_calibration_lock:
+            old_calibration = dict(feeder_calibration)
+            try:
+                feeder_calibration["grams"] = grams
+                feeder_calibration["seconds"] = DEFAULT_FEEDER_SECONDS
+                save_feeder_calibration()
+            except Exception as exc:
+                feeder_calibration.clear()
+                feeder_calibration.update(old_calibration)
+                logger.exception("Could not save feeder calibration")
+                raise HTTPException(
+                    500,
+                    "Could not persist feeder calibration; session preserved"
+                ) from exc
+
+        # Remove the session only after the new calibration is saved.
+        fs.reset()
+    return {
+        "saved": True,
+        "grams": grams,
+        "seconds": DEFAULT_FEEDER_SECONDS
+    }
+
+
 @app.get("/api/v1/settings/feeder")
 def get_feeder_settings():
 
@@ -7749,12 +7921,16 @@ def set_feeder_settings(
     grams: float = Query(..., gt=1, le=10000)
 ):
 
-    with feeder_calibration_lock:
+    import feeder_session as fs
+    with fs.LOCK, feeder_calibration_lock:
 
         feeder_calibration["grams"] = grams
         feeder_calibration["seconds"] = DEFAULT_FEEDER_SECONDS
 
         save_feeder_calibration()
+
+        import feeder_session as fs
+        fs.invalidate("Local feeder output changed")
 
     logger.info(
         "Feeder calibration changed: %.1f g / %.0f s",
@@ -8081,8 +8257,7 @@ def get_controller_settings():
     }
 
 
-@app.post("/api/v1/controller/settings/{parameter}")
-def set_controller_setting(
+def _set_controller_setting_impl(
     parameter: str,
     value: str = Query(...)
 ):
@@ -8151,6 +8326,10 @@ def set_controller_setting(
             detail=str(response)
         )
 
+    if parameter in ("magazine_content", "feeder_capacity"):
+        import feeder_session as fs
+        fs.invalidate("Controller setting changed: " + parameter)
+
     # PellMon getItem() knows that this parameter has just
     # been written and forces a fresh controller read.
     try:
@@ -8206,6 +8385,15 @@ def set_controller_setting(
         "requested": value,
         "value": readback,
     }
+
+
+@app.post("/api/v1/controller/settings/{parameter}")
+def set_controller_setting(parameter: str, value: str = Query(...)):
+    import feeder_session as fs
+    if parameter in ("magazine_content", "feeder_capacity"):
+        with fs.LOCK:
+            return _set_controller_setting_impl(parameter, value)
+    return _set_controller_setting_impl(parameter, value)
 
 
 @app.post("/api/v1/controller/burner/{action}")
@@ -8977,7 +9165,7 @@ _weather_curve_last_selection = None
 #   Curve 2 -> Curve 1 only at >= 8.5 C
 #
 # Summer Stop uses the same hysteresis around its threshold.
-WEATHER_CURVE_HYSTERESIS_C = 0.5
+WEATHER_CURVE_HYSTERESIS_C = 0.3
 
 _weather_curve_state_lock = threading.Lock()
 _weather_curve_runtime_selection = None
@@ -8988,11 +9176,10 @@ def weather_curve_display_name(curve_number):
     """
     Human-readable Weather Compensation curve name.
 
-    Curve 5 keeps its internal numeric identity for backwards
-    compatibility, but is presented to the user as Non-Stop.
+    Curve 6 is the Non-Stop heating range.
     """
 
-    if curve_number == 5:
+    if curve_number == 6:
         return "Non-Stop"
 
     if curve_number is None:
@@ -9057,36 +9244,41 @@ def default_weather_curves():
     return [
         {
             "to_temp": 12.0,
-            "before_minutes": 15,
-            "after_minutes": 15,
+            "before_minutes": 0,
+            "after_minutes": 0,
             "full_day": False
         },
         {
             "to_temp": 8.0,
-            "before_minutes": 30,
+            "before_minutes": 0,
             "after_minutes": 30,
             "full_day": False
         },
         {
-            "to_temp": 4.0,
-            "before_minutes": 60,
+            "to_temp": 7.0,
+            "before_minutes": 0,
             "after_minutes": 60,
             "full_day": False
         },
         {
-            "to_temp": 0.0,
-            "before_minutes": 120,
+            "to_temp": 6.0,
+            "before_minutes": 0,
+            "after_minutes": 90,
+            "full_day": False
+        },
+        {
+            "to_temp": 5.5,
+            "before_minutes": 0,
             "after_minutes": 120,
             "full_day": False
         },
         {
-            "to_temp": -5.0,
+            "to_temp": 5.0,
             "before_minutes": 0,
             "after_minutes": 0,
             "full_day": True
         }
     ]
-
 
 weather_compensation_settings = {
     "enabled": False,
@@ -9114,7 +9306,7 @@ def validate_weather_curves(curves):
 
     if (
         not isinstance(curves, list)
-        or len(curves) != 5
+        or len(curves) != 6
     ):
         return False
 
@@ -9152,7 +9344,7 @@ def validate_weather_curves(curves):
             full_day = bool(
                 curve.get(
                     "full_day",
-                    index == 4
+                    index == 5
                 )
             )
 
@@ -9162,7 +9354,7 @@ def validate_weather_curves(curves):
             if not 0 <= after_minutes <= 720:
                 return False
 
-            if index == 4:
+            if index == 5:
 
                 full_day = True
                 before_minutes = 0
@@ -9186,7 +9378,7 @@ def validate_weather_curves(curves):
     if not all(
         thresholds[index] >
         thresholds[index + 1]
-        for index in range(4)
+        for index in range(5)
     ):
         return False
 
@@ -9232,6 +9424,11 @@ def load_weather_compensation_settings():
             ] = 18.0
 
         curves = data.get("curves")
+
+        from weather_curve_migration import migrate_curves
+
+        if isinstance(curves, list) and len(curves) == 5:
+            curves = migrate_curves(curves)
 
         parsed = validate_weather_curves(
             curves
@@ -9434,133 +9631,112 @@ def weather_control_temperature(
     ) / 2.0
 
 
-def weather_active_curve(
-    effective_temp,
-    curves
-):
-    """
-    Select the effective Weather Compensation curve with
-    hysteresis.
 
-    Curve 1 is the mild-weather fallback all the way up to
-    Summer Stop. This removes the previous 12-18 C gap where
-    no curve was active.
+WEATHER_CURVE_DELAY_SECONDS = 600
+WEATHER_CURVE_FAST_CHANGE_C = 1.0
 
-    Hysteresis is applied only when moving between curves.
-    Large temperature changes may still jump directly across
-    several curves.
-    """
+_weather_curve_pending = None
+_weather_curve_pending_since = None
+
+
+def weather_curve_pending_status():
+    """Read pending curve and remaining stabilization time."""
+    import time
+    import math
+
+    with _weather_curve_state_lock:
+        pending = _weather_curve_pending
+        since = _weather_curve_pending_since
+
+        if pending is None or since is None:
+            return None, None
+
+        remaining = max(
+            0,
+            math.ceil(
+                WEATHER_CURVE_DELAY_SECONDS -
+                (time.monotonic() - since)
+            )
+        )
+
+        return pending, remaining
+
+
+def weather_active_curve(effective_temp, curves):
+    import time
 
     global _weather_curve_runtime_selection
+    global _weather_curve_pending
+    global _weather_curve_pending_since
 
-    if effective_temp is None:
+    if effective_temp is None or not curves:
         return None
 
-    if not curves:
-        return None
+    temp = float(effective_temp)
+    now = time.monotonic()
 
-    effective_temp = float(effective_temp)
+    # Boundaries between adjacent curves.
+    # Non-stop begins at its configured temperature.
+    # Curve 5 covers the complete interval down to Non-stop.
+    if len(curves) == 6:
+        boundaries = [
+            float(c["to_temp"])
+            for c in curves[:4]
+        ] + [float(curves[5]["to_temp"])]
+    else:
+        boundaries = [
+            float(c["to_temp"])
+            for c in curves[:-1]
+        ]
 
-    # Curve 1 is always the mildest active heating curve.
-    #
-    # Previously active started as None, which meant that
-    # temperatures above Curve 1's to_temp but below Summer
-    # Stop produced "No active curve".
-    candidate = 1
-
-    # Curves become progressively colder.
-    #
-    # Example:
-    #   > 8 C  -> Curve 1
-    #   <= 8 C -> Curve 2
-    #   <= 4 C -> Curve 3
-    #   <= 0 C -> Curve 4
-    #   <= -5 C -> Curve 5 / Non-Stop
-    for index, curve in enumerate(
-        curves,
-        start=1
-    ):
-        if effective_temp <= float(
-            curve["to_temp"]
-        ):
-            candidate = index
-
-    hysteresis = float(
-        WEATHER_CURVE_HYSTERESIS_C
+    candidate = 1 + sum(
+        temp <= boundary
+        for boundary in boundaries
     )
 
     with _weather_curve_state_lock:
+        previous = _weather_curve_runtime_selection
 
-        previous = (
-            _weather_curve_runtime_selection
-        )
-
-        if (
-            previous is None
-            or previous < 1
-            or previous > len(curves)
-        ):
-            _weather_curve_runtime_selection = (
-                candidate
-            )
+        if previous is None or not 1 <= previous <= len(curves):
+            _weather_curve_runtime_selection = candidate
+            _weather_curve_pending = None
+            _weather_curve_pending_since = None
             return candidate
 
         if candidate == previous:
+            _weather_curve_pending = None
+            _weather_curve_pending_since = None
             return previous
 
-        # ----------------------------------------------------
-        # Moving to a colder curve.
-        #
-        # Example Curve 1 -> Curve 2:
-        # normal boundary = 8.0 C
-        # actual switch   = 7.5 C
-        # ----------------------------------------------------
+        # Boundary immediately adjacent to active curve.
         if candidate > previous:
-
-            next_curve_index = previous
-
-            if next_curve_index < len(curves):
-
-                boundary = float(
-                    curves[
-                        next_curve_index
-                    ]["to_temp"]
-                )
-
-                if (
-                    effective_temp
-                    >
-                    boundary - hysteresis
-                ):
-                    return previous
-
-        # ----------------------------------------------------
-        # Moving to a warmer curve.
-        #
-        # Example Curve 2 -> Curve 1:
-        # normal boundary = 8.0 C
-        # actual switch   = 8.5 C
-        # ----------------------------------------------------
+            boundary = boundaries[previous - 1]
+            distance = boundary - temp
         else:
+            boundary = boundaries[previous - 2]
+            distance = temp - boundary
 
-            boundary = float(
-                curves[
-                    previous - 1
-                ]["to_temp"]
-            )
+        # Immediate transition when >= 1 C beyond boundary.
+        if distance >= WEATHER_CURVE_FAST_CHANGE_C:
+            _weather_curve_runtime_selection = candidate
+            _weather_curve_pending = None
+            _weather_curve_pending_since = None
+            return candidate
 
-            if (
-                effective_temp
-                <
-                boundary + hysteresis
-            ):
-                return previous
+        # Wait until candidate remains stable for 10 minutes.
+        if _weather_curve_pending != candidate:
+            _weather_curve_pending = candidate
+            _weather_curve_pending_since = now
+            return previous
 
-        _weather_curve_runtime_selection = (
-            candidate
-        )
+        if now - _weather_curve_pending_since >= WEATHER_CURVE_DELAY_SECONDS:
+            _weather_curve_runtime_selection = candidate
+            _weather_curve_pending = None
+            _weather_curve_pending_since = None
+            return candidate
 
-        return candidate
+        return previous
+
 
 
 def weather_summer_stop_active(
@@ -9976,6 +10152,15 @@ def calculate_weather_compensation():
         )
     )
 
+    (
+        pending_curve,
+        seconds_until_curve_change
+    ) = weather_curve_pending_status()
+
+    if summer_stop_active:
+        pending_curve = None
+        seconds_until_curve_change = None
+
     # Activity Log:
     # record only real changes of the effective heating curve.
     log_weather_curve_selection(
@@ -10178,6 +10363,12 @@ def calculate_weather_compensation():
         "active_curve":
             active_curve,
 
+        "pending_curve":
+            pending_curve,
+
+        "seconds_until_curve_change":
+            seconds_until_curve_change,
+
         "active_range":
             active_range,
 
@@ -10330,86 +10521,64 @@ def set_weather_compensation_config(
     curve1_to: float = Query(...),
     curve1_before: int = Query(..., ge=0, le=720),
     curve1_after: int = Query(..., ge=0, le=720),
-
     curve2_to: float = Query(...),
     curve2_before: int = Query(..., ge=0, le=720),
     curve2_after: int = Query(..., ge=0, le=720),
-
     curve3_to: float = Query(...),
     curve3_before: int = Query(..., ge=0, le=720),
     curve3_after: int = Query(..., ge=0, le=720),
-
     curve4_to: float = Query(...),
     curve4_before: int = Query(..., ge=0, le=720),
     curve4_after: int = Query(..., ge=0, le=720),
-
-    curve5_to: float = Query(...)
+    curve5_to: float = Query(...),
+    curve5_before: int = Query(..., ge=0, le=720),
+    curve5_after: int = Query(..., ge=0, le=720),
+    curve6_to: float = Query(...)
 ):
-
     limits = [
-        float(curve1_to),
-        float(curve2_to),
-        float(curve3_to),
-        float(curve4_to),
-        float(curve5_to)
+        curve1_to, curve2_to, curve3_to,
+        curve4_to, curve5_to, curve6_to
     ]
 
     if not all(
-        limits[index] >
-        limits[index + 1]
-        for index in range(4)
+        limits[i] > limits[i + 1]
+        for i in range(5)
     ):
-
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Temperature thresholds must decrease "
-                "from Curve 1 to Curve 5"
-            )
+            detail="Curve temperature thresholds must decrease"
         )
 
-    if float(summer_stop_temp) <= limits[0]:
-
+    if summer_stop_temp <= limits[0]:
         raise HTTPException(
             status_code=400,
-            detail=(
-                "Summer Stop temperature must be "
-                "higher than Curve 1"
-            )
+            detail="Summer Stop must be above Curve 1"
         )
+
+    extensions = [
+        (curve1_before, curve1_after),
+        (curve2_before, curve2_after),
+        (curve3_before, curve3_after),
+        (curve4_before, curve4_after),
+        (curve5_before, curve5_after)
+    ]
 
     curves = [
         {
-            "to_temp": limits[0],
-            "before_minutes": int(curve1_before),
-            "after_minutes": int(curve1_after),
+            "to_temp": float(limits[i]),
+            "before_minutes": int(extensions[i][0]),
+            "after_minutes": int(extensions[i][1]),
             "full_day": False
-        },
-        {
-            "to_temp": limits[1],
-            "before_minutes": int(curve2_before),
-            "after_minutes": int(curve2_after),
-            "full_day": False
-        },
-        {
-            "to_temp": limits[2],
-            "before_minutes": int(curve3_before),
-            "after_minutes": int(curve3_after),
-            "full_day": False
-        },
-        {
-            "to_temp": limits[3],
-            "before_minutes": int(curve4_before),
-            "after_minutes": int(curve4_after),
-            "full_day": False
-        },
-        {
-            "to_temp": limits[4],
-            "before_minutes": 0,
-            "after_minutes": 0,
-            "full_day": True
         }
+        for i in range(5)
     ]
+
+    curves.append({
+        "to_temp": float(limits[5]),
+        "before_minutes": 0,
+        "after_minutes": 0,
+        "full_day": True
+    })
 
     with weather_compensation_lock:
 

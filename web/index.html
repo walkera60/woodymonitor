@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="da">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -4477,6 +4477,15 @@ strong {
     text-align: left;
 }
 
+
+/* Woody: grønne tidsfelter */
+.weather-curve-table input[id^="weatherCurveBefore"],
+.weather-curve-table input[id^="weatherCurveAfter"] {
+    background: #244336;
+    border-color: #426c55;
+    color: #e4f5e9;
+}
+
 .weather-curve-table input {
     width: 76px;
     padding: 7px;
@@ -4707,18 +4716,18 @@ strong {
     bottom: 0;
     z-index: 1;
     pointer-events: none;
-    background: rgba(250,204,21,.38);
+    background: rgba(74,163,113,.28);
 }
 
 .advanced-timer-cell.weather-extension-active {
-    border-color: #facc15 !important;
+    border-color: #4a9f70 !important;
     box-shadow:
-        inset 0 0 0 1px rgba(250,204,21,.30),
-        0 0 8px rgba(250,204,21,.10);
+        inset 0 0 0 1px rgba(74,163,113,.24),
+        0 0 8px rgba(74,163,113,.08);
 }
 
 .advanced-timer-cell.weather-extension-active.off {
-    color: #fde68a;
+    color: #a8d8b5;
 }
 
 .weather-curve-active td {
@@ -9505,6 +9514,29 @@ body.woody-position-editing
  */
 </style>
 
+
+<style id="woody-remove-visual-outdoor-label">
+/* Visual Burner Card: show only the outdoor temperature value */
+#burnerVisualBody .plant-radiator::before {
+    content: none !important;
+    display: none !important;
+}
+</style>
+
+
+<style id="woody-history-date-dark">
+input[type="datetime-local"]#dashboardHistoryFra,
+input[type="datetime-local"]#dashboardHistoryTil,
+input[type="datetime-local"]#historyFra,
+input[type="datetime-local"]#historyTil {
+    background: #17212e !important;
+    color: #f2f4f7 !important;
+    border: 1px solid #46566a !important;
+    border-radius: 6px;
+    color-scheme: dark;
+}
+</style>
+
 </head>
 
 <body>
@@ -9945,6 +9977,18 @@ body.woody-position-editing
                             <strong id="siloDaysRemaining">--</strong>
                         </div>
 
+                <div class="silo-refill" style="margin:0;">
+                    <label for="siloRefillKg">Update content (kg)</label>
+                    <div style="display:flex;align-items:center;gap:6px;margin-top:5px;">
+                        <input id="siloRefillKg" type="number"
+                            min="0" step="0.1" inputmode="decimal"
+                            placeholder="kg" style="width:85px;max-width:85px;padding:5px 7px;font-size:13px;background:#1b2430;color:#e8edf5;border:1px solid #3a4655;border-radius:5px;">
+                        <button id="siloRefillSave" type="button" class="btn" style="padding:5px 10px;font-size:12px;"
+                            onclick="saveSiloRefill()">Save</button>
+                    </div>
+                    <small id="siloRefillStatus"></small>
+                </div>
+
                     </div>
 
                 </div>
@@ -10050,13 +10094,13 @@ body.woody-position-editing
                 <label>
                     From
                     <input type="datetime-local"
-                           id="dashboardHistoryFra">
+                           id="dashboardHistoryFra" lang="da-DK">
                 </label>
 
                 <label>
                     To
                     <input type="datetime-local"
-                           id="dashboardHistoryTil">
+                           id="dashboardHistoryTil" lang="da-DK">
                 </label>
 
                 <button class="btn"
@@ -10715,6 +10759,10 @@ body.woody-position-editing
                         </div>
                         <div id="networkWatchdogInterface">--</div>
                     </div>
+<div class="woody-watchdog-connection-item">
+    <div class="card-subtitle">Connected WiFi</div>
+    <div id="systemWifiSsid">--</div>
+</div>
 
                     <div class="woody-watchdog-connection-item">
                         <div class="card-subtitle">
@@ -11105,8 +11153,58 @@ body.woody-position-editing
                     </button>
 
                 </div>
+
             </div>
+<div id="feederCalibrationPanel"
+     style="padding:14px 0;border-top:1px solid var(--border);">
+  <div style="font-weight:600;margin-bottom:10px;">
+    Feeder calibration
+  </div>
+  <div class="card-subtitle">
+    Measure actual pellet consumption to calibrate feeder output.
+  </div>
+  <div style="margin-top:12px;">
+    <label for="feederStartKg">Starting pellet content (kg)</label>
+    <input id="feederStartKg" type="number" min="0.1"
+           max="5000" step="0.1" style="width:100%;box-sizing:border-box;margin-top:5px;background:#202934;color:white;border:1px solid #2b3542;border-radius:8px;padding:8px;">
+  </div>
+  <div style="margin-top:10px;">
+    <button class="btn" onclick="startFeederCalibration()">
+      Start calibration
+    </button>
+    <button class="btn" onclick="resetFeederCalibration()">
+      Reset
+    </button>
+  </div>
+  <div id="feederSessionStatus"
+       style="margin-top:12px;font-size:13px;">
+    No active calibration
+  </div>
+  <div style="margin-top:12px;">
+    <label for="feederActualKg">Actual remaining pellets (kg)</label>
+    <input id="feederActualKg" type="number" min="0"
+           max="5000" step="0.1" style="width:100%;box-sizing:border-box;margin-top:5px;background:#202934;color:white;border:1px solid #2b3542;border-radius:8px;padding:8px;">
+  </div>
+  <div style="display:flex;gap:8px;margin-top:12px;">
+    <button class="btn" onclick="previewFeederCalibration()">
+      Calculate
+    </button>
+    <button class="btn" onclick="applyFeederCalibration()">
+      Save feeder output
+    </button>
+  </div>
+  <div id="feederCalibrationResult"
+       style="margin-top:12px;font-size:13px;">
+  </div>
+  <div class="card-subtitle" style="margin-top:10px;">
+    Do not refill the silo during calibration.
+    Saving changes Woody Monitor's local feeder output only.
+  </div>
+</div>
+
+
                 </div>
+
 
 
                 <div class="woody-settings-group">
@@ -11468,7 +11566,8 @@ body.woody-position-editing
                         </div>
                         <div id="systemLastBoot">--</div>
                     </div>
-                        <div class="settings-row woody-system-tile">
+
+                    <div class="settings-row woody-system-tile">
                         <div>
                             <div>Wi-Fi uptime</div>
                         </div>
@@ -11873,7 +11972,14 @@ body.woody-position-editing
     <label class="woody-ai-field">Enable AI <input id="wai-enabled" type="checkbox"></label>
     <label class="woody-ai-field">Gemini API key <input id="wai-key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the existing key"></label>
     <label class="woody-ai-field">Model <select id="wai-model"><option value="gemini-3.8-flash">gemini-3.8-flash</option></select> <button class="btn" type="button" id="wai-models">Load models</button></label>
-    <label class="woody-ai-field">Analysis period (days) <input id="wai-days" type="number" min="1" max="30" value="7"></label>
+    <label class="woody-ai-field">Analysis period (days) <select id="wai-days">
+<option value="7">7 days</option>
+<option value="30">30 days</option>
+<option value="90">90 days</option>
+<option value="180">6 months</option>
+<option value="365">12 months</option>
+<option value="0">All available data</option>
+</select></label>
     <label class="woody-ai-field">Target indoor temperature (°C) <input id="wai-target" type="number" min="10" max="30" step="0.5" value="21"></label>
 
     <label class="woody-ai-field woody-ai-context-field">
@@ -11888,7 +11994,26 @@ body.woody-position-editing
       </span>
     </label>
 
-    <label class="woody-ai-field">Send report by email <input id="wai-email-enabled" type="checkbox"></label>
+    <div class="woody-ai-schedule" style="border:1px solid var(--border,#7775);border-radius:10px;padding:12px;margin:12px 0;">
+  <strong>Automatic AI report by e-mail</strong>
+  <label class="woody-ai-field"><input id="wai-schedule-enabled" type="checkbox"> Enable automatic reports</label>
+  <label class="woody-ai-field">Start weekday
+    <select id="wai-schedule-weekday">
+      <option value="0">Monday</option><option value="1">Tuesday</option>
+      <option value="2">Wednesday</option><option value="3">Thursday</option>
+      <option value="4">Friday</option><option value="5">Saturday</option>
+      <option value="6">Sunday</option>
+    </select>
+  </label>
+  <label class="woody-ai-field">Time (Europe/Copenhagen)
+    <input id="wai-schedule-time" type="time" value="08:00">
+  </label>
+  <label class="woody-ai-field">Repeat every (days)
+    <input id="wai-schedule-interval" type="number" min="1" max="365" value="7">
+  </label>
+  <div id="wai-schedule-info" style="font-size:12px;opacity:.8;margin-top:6px;"></div>
+</div>
+<label class="woody-ai-field">Send report by email <input id="wai-email-enabled" type="checkbox"></label>
     <label class="woody-ai-field">Recipient <input id="wai-to" type="email"></label>
     <label class="woody-ai-field">SMTP server <input id="wai-host" placeholder="smtp.example.com"></label>
     <label class="woody-ai-field">SMTP port <input id="wai-port" type="number" value="465"></label>
@@ -11937,14 +12062,14 @@ body.woody-position-editing
                         <div>
                             <div>Version</div>
                         </div>
-                        <div id="aboutVersion">1.1</div>
+                        <div id="aboutVersion">1.2</div>
                     </div>
 
                     <div class="settings-row">
                         <div>
                             <div>Release date</div>
                         </div>
-                        <div>1 September 2026</div>
+                        <div>18 October 2026</div>
                     </div>
 
 
@@ -12361,10 +12486,11 @@ function esc(value) {
     }[c]));
 }
 
-function number(value) {
+function number(value, decimals = null) {
     if (value === null || value === undefined || value === "") return "--";
     const n = Number(value);
     if (!Number.isFinite(n)) return esc(value);
+    if (decimals !== null) return n.toFixed(decimals);
     return Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1);
 }
 
@@ -12389,9 +12515,9 @@ function findVærdi(values, names) {
     return null;
 }
 
-function setVærdi(id,value) {
+function setVærdi(id,value,decimals = null) {
     const el = document.getElementById(id);
-    if (el) el.textContent = number(value);
+    if (el) el.textContent = number(value, decimals);
 }
 
 function updateConnection(connected) {
@@ -13474,7 +13600,7 @@ function weatherCurveLabel(number) {
 
     const value = Number(number);
 
-    if (value === 5)
+    if (value === 6)
         return "Non-Stop";
 
     if (
@@ -13776,6 +13902,11 @@ function renderWeatherCompensationSettings() {
                 const number =
                     index + 1;
 
+                const effectiveLowerTemp =
+                    number === 5 && curves.length === 6
+                        ? curves[5].to_temp
+                        : curve.to_temp;
+
                 const active =
                     data.active_curve === number
                         ? " weather-curve-active"
@@ -13861,7 +13992,8 @@ function renderWeatherCompensationSettings() {
                                                 class="weather-range-input"
                                                 type="number"
                                                 step="0.5"
-                                                value="${curve.to_temp}"
+                                                value="${effectiveLowerTemp}"
+                                                 ${number === 5 ? "readonly" : ""}
                                                 oninput="updateWeatherTemperatureRanges()"
                                                 title="Lower temperature threshold for this curve"
                                             >
@@ -13924,7 +14056,7 @@ function updateWeatherTemperatureRanges() {
 
     const temperatures = [];
 
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 6; i++) {
 
         const input =
             document.getElementById(
@@ -13939,7 +14071,10 @@ function updateWeatherTemperatureRanges() {
         );
     }
 
-    for (let i = 1; i <= 4; i++) {
+    // Curve 5 and Non-stop have separate temperature
+    // thresholds. Display ranges follow their boundaries.
+
+    for (let i = 1; i <= 5; i++) {
 
         const upper =
             document.getElementById(
@@ -13991,28 +14126,28 @@ function applyWeatherNonStopLabel() {
             "#weatherCurveRows tr"
         );
 
-    if (rows.length < 5)
+    if (rows.length < 7)
         return;
 
     const firstCell =
-        rows[4].querySelector("td");
+        rows[6].querySelector("td");
 
     if (!firstCell)
         return;
 
     /*
      * Only change the visible label.
-     * API/internal active_curve remains numeric value 5.
+     * API/internal active_curve remains numeric value 6.
      */
     firstCell.childNodes.forEach(node => {
 
         if (
             node.nodeType === Node.TEXT_NODE &&
-            node.textContent.includes("Curve 5")
+            node.textContent.includes("Curve 6")
         ) {
             node.textContent =
                 node.textContent.replace(
-                    "Curve 5",
+                    "Curve 6",
                     "Non-Stop"
                 );
         }
@@ -14021,11 +14156,11 @@ function applyWeatherNonStopLabel() {
     if (
         firstCell.textContent
             .trim()
-            .startsWith("Curve 5")
+            .startsWith("Curve 6")
     ) {
         firstCell.innerHTML =
             firstCell.innerHTML.replace(
-                "Curve 5",
+                "Curve 6",
                 "Non-Stop"
             );
     }
@@ -14053,11 +14188,23 @@ async function loadWeatherCompensationStatus() {
         weatherCompensationSettings =
             await response.json();
 
-        renderWeatherCompensationSettings();
+        /*
+         * Do not rebuild the Weather Compensation form
+         * while the user is editing a field.
+         */
+        const weatherFormEditing =
+            document.activeElement &&
+            document.activeElement.matches(
+                ".weather-curve-table input, " +
+                ".weather-curve-table select, " +
+                "#weatherSummerStopTemp"
+            );
 
-        applyWeatherNonStopLabel();
-
-        bindWeatherCompensationControls();
+        if (!weatherFormEditing) {
+            renderWeatherCompensationSettings();
+            applyWeatherNonStopLabel();
+            bindWeatherCompensationControls();
+        }
 
         updateWeatherCompensationBadge();
 
@@ -14145,7 +14292,7 @@ async function saveWeatherCurves() {
         summerStop.value
     );
 
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 6; i++) {
 
         const temp =
             document.getElementById(
@@ -14155,12 +14302,18 @@ async function saveWeatherCurves() {
         if (!temp)
             return;
 
+        const thresholdToSave =
+            i === 5 &&
+            weatherCompensationSettings?.settings?.curves?.length === 6
+                ? weatherCompensationSettings.settings.curves[4].to_temp
+                : temp.value;
+
         params.set(
             `curve${i}_to`,
-            temp.value
+            thresholdToSave
         );
 
-        if (i < 5) {
+        if (i < 6) {
 
             const before =
                 document.getElementById(
@@ -14494,7 +14647,13 @@ function ensureAdvancedTimerCard() {
                 --
             </div>
 
-            <div class="weather-curve-table-wrap">
+
+<div id="woody-curve-explanation-v1"
+     class="weather-curve-summary"
+     style="white-space:pre-line;line-height:1.7;">
+    Afventer temperaturdata...
+</div>
+<div class="weather-curve-table-wrap">
 
                 <table class="weather-curve-table">
 
@@ -14704,7 +14863,7 @@ function updateBurnerNextSchedule() {
 
 
     // --------------------------------------------------------
-    // Curve 5 = 24h.
+    // Non-stop (Curve 6) = 24h.
     // --------------------------------------------------------
 
     if (fullDay) {
@@ -16332,7 +16491,7 @@ function renderLiveParameters() {
                         </span>
 
                         <strong>
-                            ${esc(number(currentValue))}
+                            ${esc(number(currentValue, key === "version" ? 2 : null))}
                         </strong>
 
                         <span class="parameter-unit">
@@ -16382,7 +16541,7 @@ function renderLiveParameters() {
                 </span>
 
                 <strong>
-                    ${esc(number(currentValue))}
+                    ${esc(number(currentValue, key === "version" ? 2 : null))}
                 </strong>
 
                 <span class="parameter-unit">
@@ -16490,11 +16649,62 @@ function renderLiveParameters() {
     }
 
 
-    container.innerHTML =
+    // Preserve existing controller editors during live refresh.
+    const existingEditors = new Map();
+
+    container.querySelectorAll(
+        ".controller-parameter-editor"
+    ).forEach(editor => {
+        existingEditors.set(editor.id, editor);
+    });
+
+    const activeEditor = document.activeElement?.closest(
+        ".controller-parameter-editor"
+    );
+
+    const activeInputId = activeEditor
+        ? document.activeElement.id
+        : null;
+
+    const template = document.createElement("template");
+
+    template.innerHTML =
         html ||
         `<div style="color:var(--muted);">
             No controller parameters available
         </div>`;
+
+    template.content.querySelectorAll(
+        ".controller-parameter-editor"
+    ).forEach(newEditor => {
+        const existing = existingEditors.get(newEditor.id);
+
+        if (!existing)
+            return;
+
+        newEditor.replaceWith(existing);
+
+        if (!existing.hidden) {
+            const icon = template.content.getElementById(
+                existing.id.replace(
+                    "controller-editor-",
+                    "controller-expand-"
+                )
+            );
+
+            if (icon)
+                icon.textContent = "⌄";
+        }
+    });
+
+    container.replaceChildren(template.content);
+
+    if (activeInputId) {
+        const input = document.getElementById(activeInputId);
+
+        if (input && document.activeElement !== input)
+            input.focus({preventScroll:true});
+    }
 }
 
 
@@ -16716,11 +16926,11 @@ async function loadHistoryParameters() {
     try {
         const result = await api("/history/parameters");
 
-        historyParameters =
-            (result.parameters || []).filter(
-                parameter =>
-                    parameter !== "magazine_content"
-            );
+        historyParameters = [
+            ...(result.parameters || []),
+            "magazine_content",
+            "burner_on"
+        ].filter((p, i, arr) => arr.indexOf(p) === i);
 
         buildHistoryParameterList();
 
@@ -17258,6 +17468,48 @@ function updateHistoryExternalLegend(selected) {
 }
 
 
+
+
+const woodyBurnerCurtain = {
+    id: "woodyBurnerCurtain",
+    beforeDatasetsDraw(chart) {
+        const intervals = chart.$burnerIntervals || [];
+        const area = chart.chartArea;
+        const x = chart.scales.x;
+        if (!area || !x || !intervals.length) return;
+
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(area.left, area.top,
+                 area.right - area.left,
+                 area.bottom - area.top);
+        ctx.clip();
+        ctx.globalAlpha = chart.$burnerOpacity ?? 0.12;
+        ctx.fillStyle = chart.$burnerColor || "#ff9600";
+
+        for (const [start, end] of intervals) {
+            const left = x.getPixelForValue(start);
+            const right = x.getPixelForValue(end);
+            if (Number.isFinite(left) && Number.isFinite(right)) {
+                ctx.fillRect(left, area.top,
+                             Math.max(0, right - left),
+                             area.bottom - area.top);
+            }
+        }
+        ctx.restore();
+    }
+};
+Chart.register(woodyBurnerCurtain);
+
+
+function setWoodyBurnerCurtain(chart, intervals) {
+    chart.$burnerIntervals = intervals;
+    const color = historyParameterColor("burner_on");
+    chart.$burnerColor = color;
+    chart.$burnerOpacity = 0.12;
+}
+
 async function updateHistoryChart() {
 
     const historyTimingStart = performance.now();
@@ -17281,7 +17533,19 @@ async function updateHistoryChart() {
 
     updateHistoryExternalLegend(selected);
 
-    if (!selected.length) {
+    const magazineOverlay =
+        selected.includes("magazine_content");
+
+    const requested = selected.filter(
+        p => p !== "burner_on"
+    );
+
+    if (selected.includes("burner_on") &&
+        !requested.includes("power")) {
+        requested.push("power");
+    }
+
+    if (!requested.length) {
 
         historyRequestGeneration++;
 
@@ -17318,7 +17582,7 @@ async function updateHistoryChart() {
     try {
 
         let url =
-            `/history/multi?parameters=${encodeURIComponent(selected.join(","))}`;
+            `/history/multi?parameters=${encodeURIComponent(requested.join(","))}`;
 
         let rangeHours = historyHours;
 
@@ -17396,7 +17660,9 @@ async function updateHistoryChart() {
          */
         const historyDatasetStart = performance.now();
 
-        const datasets = selected.map(parameter => {
+        const datasets = selected
+            .filter(parameter => parameter !== "burner_on")
+            .map(parameter => {
 
             const points = rows
                 .filter(row =>
@@ -17420,6 +17686,7 @@ async function updateHistoryChart() {
                 historyParameterColor(parameter);
 
             return {
+                parameter: parameter,
                 label: niceName(parameter),
                 data: points,
 
@@ -17437,6 +17704,22 @@ async function updateHistoryChart() {
                 yAxisID: "y"
             };
         });
+
+        const burnerIntervals = [];
+        if (selected.includes("burner_on")) {
+            const bucketMs =
+                Math.max(1, Number(result.bucket_seconds) || 60) * 1000;
+            for (const row of rows) {
+                if (row.parameter !== "power" ||
+                    !(Number(row.value) > 0)) continue;
+                const start = new Date(
+                    row.timestamp || row.time
+                ).getTime();
+                if (Number.isFinite(start)) {
+                    burnerIntervals.push([start, start + bucketMs]);
+                }
+            }
+        }
 
         const historyDatasetEnd = performance.now();
 
@@ -17474,6 +17757,10 @@ async function updateHistoryChart() {
             historyChart.data.datasets =
                 datasets;
 
+            setWoodyBurnerCurtain(
+                historyChart, burnerIntervals
+            );
+
             historyChart.data.datasets.forEach(dataset => {
                 dataset.yAxisID = "y";
             });
@@ -17487,14 +17774,19 @@ async function updateHistoryChart() {
                 display: true,
                 beginAtZero: false,
                 ticks: {
-                    color: "#9aa4b2"
+                    color: "#9aa4b2",
+                    callback: function(value) {
+                        return Number(value).toFixed(0);
+                    }
                 },
                 grid: {
                     color: "rgba(255,255,255,0.08)"
                 }
             };
 
-            if (historyChart.options.scales.temperature) {
+            delete historyChart.options.scales.magazine;
+
+if (historyChart.options.scales.temperature) {
                 historyChart.options.scales.temperature.display = false;
             }
 
@@ -17507,7 +17799,7 @@ async function updateHistoryChart() {
                     ? {
                         unit: "hour",
                         tooltipFormat:
-                            "dd/MM/yyyy HH:mm",
+                            "dd-MM-yyyy HH:mm",
                         displayFormats: {
                             hour: "HH:mm",
                             day: "dd/MM"
@@ -17516,7 +17808,7 @@ async function updateHistoryChart() {
                     : {
                         unit: "day",
                         tooltipFormat:
-                            "dd/MM/yyyy HH:mm",
+                            "dd-MM-yyyy HH:mm",
                         displayFormats: {
                             day: "dd/MM",
                             month: "MMM yyyy"
@@ -17640,7 +17932,27 @@ async function updateHistoryChart() {
                     tooltip: {
                         enabled: true,
                         mode: "nearest",
-                        intersect: false
+                        intersect: false,
+                        callbacks: {
+                            label(context) {
+                                const dataset = context.dataset;
+                                const parameter = dataset.parameter || "";
+                                const value = context.parsed.y;
+
+                                if (!Number.isFinite(value))
+                                    return dataset.label + ": --";
+
+                                const isTemperature =
+                                    parameter.endsWith("_temp") ||
+                                    parameter.endsWith("_temperature");
+
+                                const formatted = isTemperature
+                                    ? value.toFixed(1) + " °C"
+                                    : String(value);
+
+                                return dataset.label + ": " + formatted;
+                            }
+                        }
                     },
 
                     zoom: {
@@ -17714,7 +18026,7 @@ async function updateHistoryChart() {
                                     unit: "hour",
 
                                     tooltipFormat:
-                                        "dd/MM/yyyy HH:mm",
+                                        "dd-MM-yyyy HH:mm",
 
                                     displayFormats: {
                                         hour: "HH:mm",
@@ -17731,7 +18043,7 @@ async function updateHistoryChart() {
                                     unit: "day",
 
                                     tooltipFormat:
-                                        "dd/MM/yyyy HH:mm",
+                                        "dd-MM-yyyy HH:mm",
 
                                     displayFormats: {
                                         day: "dd/MM",
@@ -17757,32 +18069,19 @@ async function updateHistoryChart() {
                         }
                     },
 
-                    temperature: {
-
+                    y: {
                         type: "linear",
                         position: "left",
-
+                        display: true,
+                        beginAtZero: false,
                         ticks: {
-                            color: "#8d98a7"
+                            color: "#8d98a7",
+                            callback: function(value) {
+                                return Number(value).toFixed(0);
+                            }
                         },
-
                         grid: {
-                            color:
-                                "rgba(255,255,255,.05)"
-                        }
-                    },
-
-                    other: {
-
-                        type: "linear",
-                        position: "right",
-
-                        grid: {
-                            drawOnChartArea: false
-                        },
-
-                        ticks: {
-                            color: "#8d98a7"
+                            color: "rgba(255,255,255,.05)"
                         }
                     }
                 }
@@ -17795,9 +18094,13 @@ async function updateHistoryChart() {
         historyChart.options.scales
     ) {
 
+        setWoodyBurnerCurtain(
+            historyChart, burnerIntervals
+        );
+
         historyChart.data.datasets.forEach(dataset => {
-            dataset.yAxisID = "y";
-        });
+                dataset.yAxisID = "y";
+            });
 
         historyChart.options.scales.y = {
             type: "linear",
@@ -17805,14 +18108,19 @@ async function updateHistoryChart() {
             display: true,
             beginAtZero: false,
             ticks: {
-                color: "#9aa4b2"
+                color: "#9aa4b2",
+                callback: function(value) {
+                    return Number(value).toFixed(0);
+                }
             },
             grid: {
                 color: "rgba(255,255,255,0.08)"
             }
         };
 
-        if (historyChart.options.scales.temperature) {
+        delete historyChart.options.scales.magazine;
+
+if (historyChart.options.scales.temperature) {
             historyChart.options.scales.temperature.display = false;
         }
 
@@ -19762,6 +20070,159 @@ async function saveSiloCapacity() {
 }
 
 
+async function refreshFeederCalibration() {
+  const status = document.getElementById("feederSessionStatus");
+  if (!status) return;
+
+  try {
+    const r = await api("/settings/feeder/session");
+
+    if (!r.active || !r.session) {
+      status.textContent = "No active calibration";
+      return;
+    }
+
+    const session = r.session;
+    let started = "Unknown";
+
+    if (session.started_at) {
+      const date = new Date(session.started_at);
+      if (!Number.isNaN(date.getTime())) {
+        started = date.toLocaleString("da-DK", {
+          dateStyle: "short",
+          timeStyle: "short"
+        });
+      }
+    }
+
+    const lines = [
+      "Calibration started: " + started
+    ];
+
+    if (r.error) {
+      lines.push("Status: " + r.error);
+    } else if (!r.live_valid) {
+      lines.push("Waiting for fresh controller data.");
+    } else if (r.calculation) {
+      const c = r.calculation;
+      lines.push(
+        "Feeder runtime: " +
+        Number(c.elapsed_feeder_seconds).toFixed(0) + " s"
+      );
+      lines.push(
+        "Calculated content: " +
+        Number(c.calculated_content_kg).toFixed(2) + " kg"
+      );
+    } else {
+      lines.push("Waiting for a valid measurement.");
+    }
+
+    status.textContent = lines.join("\n");
+    status.style.whiteSpace = "pre-line";
+
+  } catch (e) {
+    status.textContent =
+      "Calibration status error: " + e.message;
+  }
+}
+
+async function feederRequest(path, method = "GET") {
+  const response = await fetch(API + path, {
+    method, cache: "no-store"
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail : JSON.stringify(data.detail)
+    );
+  }
+  return data;
+}
+
+async function startFeederCalibration() {
+  const input = document.getElementById("feederStartKg");
+  const kg = Number(input.value);
+  if (!input.value || !Number.isFinite(kg) || kg <= 0) {
+    alert("Enter starting pellet content in kg.");
+    return;
+  }
+  try {
+    await feederRequest(
+      "/settings/feeder/session/start?content_kg=" +
+      encodeURIComponent(kg), "POST"
+    );
+    await refreshFeederCalibration();
+  } catch (e) {
+    alert("Could not start calibration: " + e.message);
+  }
+}
+
+async function previewFeederCalibration() {
+  const input = document.getElementById("feederActualKg");
+  const result = document.getElementById("feederCalibrationResult");
+  const kg = Number(input.value);
+  if (!input.value || !Number.isFinite(kg) || kg < 0) {
+    alert("Enter actual remaining pellets in kg.");
+    return;
+  }
+  try {
+    const data = await feederRequest(
+      "/settings/feeder/session/preview?actual_kg=" +
+      encodeURIComponent(kg)
+    );
+    result.textContent =
+      `Corrected feeder output: ` +
+      `${Number(data.corrected_grams).toFixed(1)} g / 6 min`;
+  } catch (e) {
+    result.textContent = "Calculation error: " + e.message;
+  }
+}
+
+async function applyFeederCalibration() {
+  const input = document.getElementById("feederActualKg");
+  const kg = Number(input.value);
+  if (!input.value || !Number.isFinite(kg) || kg < 0) {
+    alert("Enter actual remaining pellets in kg.");
+    return;
+  }
+  if (!confirm(
+    "Confirm that no pellets were added during calibration. " +
+    "Save corrected local feeder output?"
+  )) return;
+  try {
+    await feederRequest(
+      "/settings/feeder/session/apply?actual_kg=" +
+      encodeURIComponent(kg) + "&confirm_no_refill=true",
+      "POST"
+    );
+    await refreshFeederCalibration();
+    await loadFeederSettings();
+    document.getElementById("feederCalibrationResult")
+      .textContent = "Feeder output saved successfully.";
+  } catch (e) {
+    alert("Could not save calibration: " + e.message);
+  }
+}
+
+async function resetFeederCalibration() {
+  if (!confirm("Reset the current feeder calibration?")) return;
+  try {
+    await feederRequest("/settings/feeder/session/reset", "POST");
+    await refreshFeederCalibration();
+    document.getElementById("feederCalibrationResult")
+      .textContent = "";
+  } catch (e) {
+    alert("Could not reset calibration: " + e.message);
+  }
+}
+
+// Feeder calibration status
+document.addEventListener("DOMContentLoaded", () => {
+  refreshFeederCalibration();
+  setInterval(refreshFeederCalibration, 10000);
+});
+
 async function saveFeederSettings() {
 
     const input =
@@ -19789,7 +20250,7 @@ async function saveFeederSettings() {
         const response =
             await fetch(
                 API +
-                "/settings/feeder?gram=" +
+                "/settings/feeder?grams=" +
                 encodeURIComponent(gram),
                 {
                     method: "POST",
@@ -19813,7 +20274,7 @@ async function saveFeederSettings() {
         if (info) {
 
             info.textContent =
-                `${Math.round(data.gram)} g / 6 min = ` +
+                `${Math.round(data.grams)} g / 6 min = ` +
                 `${Number(data.kg_per_hour).toFixed(2)} kg/h`;
         }
 
@@ -30074,6 +30535,41 @@ async function saveControllerSetting(parameter) {
 
 
 
+
+async function saveSiloRefill() {
+    const input = document.getElementById("siloRefillKg");
+    const button = document.getElementById("siloRefillSave");
+    const status = document.getElementById("siloRefillStatus");
+    const kg = Number(input.value);
+
+    if (!input.value.trim() || !Number.isFinite(kg) || kg < 0) {
+        status.textContent = "Indtast en gyldig beholdning i kg.";
+        return;
+    }
+
+    button.disabled = true;
+    status.textContent = "Gemmer...";
+
+    try {
+        const url = "/api/v1/controller/settings/magazine_content?value="
+            + encodeURIComponent(kg);
+        const response = await fetch(url, {
+            method: "POST", cache: "no-store"
+        });
+        const result = await response.json();
+        if (!response.ok) {
+            throw new Error(result.detail || "Controller afviste værdien");
+        }
+        status.textContent = "Gemt: " + (result.value ?? kg) + " kg";
+        input.value = "";
+        await loadLive();
+    } catch (error) {
+        status.textContent = "Ikke gemt: " + error.message;
+    } finally {
+        button.disabled = false;
+    }
+}
+
 async function initialize() {
 
     /*
@@ -30139,6 +30635,8 @@ initialize().finally(() => {
 setInterval(loadSystemStatus, 30000);
 
 setInterval(loadLive,5000);
+
+
 setInterval(runGraphAutoUpdate,60000);
 
 /*
@@ -30984,6 +31482,11 @@ async function loadSystemInfo() {
         );
 
         setText(
+            "systemWifiSsid",
+            data.wifi_ssid || "Not connected"
+        );
+
+        setText(
             "systemWifiUptime",
             data.wifi_uptime
         );
@@ -31191,14 +31694,15 @@ document.addEventListener(
 (function(){
 "use strict";
 const base="/api/v1/ai", el=id=>document.getElementById("wai-"+id);
-const fields={enabled:"enabled",model:"gemini_model",days:"analysis_days",target:"target_indoor_temp",context:"ai_context","email-enabled":"email_enabled",to:"email_to",host:"smtp_host",port:"smtp_port",security:"smtp_security",user:"smtp_username",from:"smtp_from"};
+const fields={"schedule-enabled":"schedule_enabled","schedule-weekday":"schedule_weekday","schedule-time":"schedule_time","schedule-interval":"schedule_interval_days",enabled:"enabled",model:"gemini_model",days:"analysis_days",target:"target_indoor_temp",context:"ai_context","email-enabled":"email_enabled",to:"email_to",host:"smtp_host",port:"smtp_port",security:"smtp_security",user:"smtp_username",from:"smtp_from"};
 let busy=false,timer=null;
 async function request(path,method="GET",body){const r=await fetch(base+path,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"HTTP "+r.status);return d;}
 function message(t){el("status").textContent=t;}
 function setModel(value,names){const e=el("model");e.replaceChildren();for(const name of [...new Set([value,...names])]){const o=document.createElement("option");o.value=name;o.textContent=name;e.append(o);}e.value=value;}
 async function models(){const selected=el("model").value;try{const d=await request("/models");setModel(selected,d.models);message("Modeloversigt hentet. Den gemte model er bevaret.");}catch(e){message("Modeloversigt: "+e.message);}}
-async function load(){try{const d=(await request("/settings")).settings;setModel(d.gemini_model||"gemini-3.8-flash",["gemini-3.8-flash"]);for(const [id,key] of Object.entries(fields)){const e=el(id);if(e.type==="checkbox")e.checked=!!d[key];else e.value=d[key]??"";}el("key").value="";el("password").value="";message("Settings loaded. Gemini key: "+(d.gemini_api_key_configured?"saved":"missing")+". SMTP password: "+(d.smtp_password_configured?"saved":"missing")+".");await status();}catch(e){message("Error: "+e.message);}}
-async function save(){const d={};for(const [id,key] of Object.entries(fields)){const e=el(id);d[key]=e.type==="checkbox"?e.checked:e.type==="number"?Number(e.value):e.value.trim();}if(el("key").value.trim())d.gemini_api_key=el("key").value.trim();if(el("password").value)d.smtp_password=el("password").value;await request("/settings","PUT",d);el("key").value="";el("password").value="";message("AI-indstillinger gemt.");}
+async function refreshSchedule(){try{const d=await request("/schedule");const e=el("schedule-info");if(e)e.textContent="Next: "+(d.next_run||"-")+" | Last started: "+(d.last_started||"-")+" | Last e-mail: "+(d.last_email||"-");}catch(err){const e=el("schedule-info");if(e)e.textContent="Schedule status unavailable: "+err.message;}}
+async function load(){try{const d=(await request("/settings")).settings;setModel(d.gemini_model||"gemini-3.8-flash",["gemini-3.8-flash"]);for(const [id,key] of Object.entries(fields)){const e=el(id);if(e.type==="checkbox")e.checked=!!d[key];else e.value=d[key]??"";}el("key").value="";el("password").value="";message("Settings loaded. Gemini key: "+(d.gemini_api_key_configured?"saved":"missing")+". SMTP password: "+(d.smtp_password_configured?"saved":"missing")+".");await status();await refreshSchedule();}catch(e){message("Error: "+e.message);}}
+async function save(){const d={};for(const [id,key] of Object.entries(fields)){const e=el(id);d[key]=e.type==="checkbox"?e.checked:(e.type==="number"||id==="days"||id==="schedule-weekday")?Number(e.value):e.value.trim();}if(el("key").value.trim())d.gemini_api_key=el("key").value.trim();if(el("password").value)d.smtp_password=el("password").value;await request("/settings","PUT",d);el("key").value="";el("password").value="";message("AI-indstillinger gemt.");}
 async function report(){try{const d=await request("/report");el("report").textContent=d.report;el("report").style.display="block";}catch(e){message("Rapport: "+e.message);}}
 async function status(){try{const d=await request("/status"),j=d.job||{};busy=j.state==="running";el("run").disabled=busy;if(busy){message(j.message||"Analyzing…");if(!timer)timer=setInterval(status,3000);}else{if(timer){clearInterval(timer);timer=null;}if(j.state==="completed"||j.state==="failed")message(j.message);if(j.state==="completed"&&!el("report").textContent)await report();}}catch(e){message("Status error: "+e.message);}}
 async function run(){try{await save();const d=await request("/analyze","POST",{});el("report").textContent="";el("report").style.display="none";message(d.job.message);await status();}catch(e){message("Analysis could not be started: "+e.message);}}
@@ -34713,6 +35217,224 @@ document.addEventListener(
 
 })();
 
+</script>
+
+
+<script id="woody-active-curve-badge-v1">
+(function () {
+    const original = updateWeatherCompensationBadge;
+
+    updateWeatherCompensationBadge = function (...args) {
+        const result = original.apply(this, args);
+
+        const badge = document.getElementById(
+            "weatherCompensationBurnerBadge"
+        );
+
+        const data = weatherCompensationSettings;
+
+        if (!badge || !data) return result;
+
+        if (
+            !data.enabled ||
+            data.available === false ||
+            data.summer_stop_active ||
+            !data.active_curve
+        ) {
+            badge.style.display = "none";
+            return result;
+        }
+
+        const curve = data.settings?.curves?.[
+            Number(data.active_curve) - 1
+        ];
+
+        if (!curve) return result;
+
+        const name = curve.full_day
+            ? "Non-Stop"
+            : "Kurve " + data.active_curve;
+
+        const before = Number(curve.before_minutes || 0);
+        const after = Number(curve.after_minutes || 0);
+
+        let extension = "Normal timer";
+
+        if (curve.full_day) {
+            extension = "24 timer";
+        } else if (before && after) {
+            extension = "+" + before + "/" + after + " min";
+        } else if (after) {
+            extension = "+" + after + " min";
+        } else if (before) {
+            extension = "+" + before + " min før";
+        }
+
+        badge.textContent = name + " · " + extension;
+        badge.style.display = "inline-flex";
+        badge.style.whiteSpace = "normal";
+
+        return result;
+    };
+})();
+</script>
+
+
+<script id="woody-curve-explanation-js-v1">
+(function () {
+    const original = renderWeatherCompensationSettings;
+
+    renderWeatherCompensationSettings = function (...args) {
+        const result = original.apply(this, args);
+        const data = weatherCompensationSettings;
+        const el = document.getElementById("woody-curve-explanation-v1");
+
+        if (!el || !data) return result;
+
+        if (!data.enabled) {
+            el.textContent = "Vejrkompensering er slået fra.";
+            return result;
+        }
+
+        if (!data.available) {
+            el.textContent = "Udetemperatur ikke tilgængelig.";
+            return result;
+        }
+
+        const curves = data.settings?.curves || [];
+        const active = Number(data.active_curve);
+        const temp = Number(data.weather_temperature);
+
+        const fmt = n => {
+            const value = Number(n);
+            return Number.isFinite(value)
+                ? value.toFixed(1).replace(".", ",")
+                : "–";
+        };
+
+        const lines = [
+            "Aktuel udetemperatur: " +
+                fmt(data.current_outside_temp) + " °C",
+            "6-timers gennemsnit: " +
+                fmt(data.average_outside_temp) + " °C",
+            "Vægtet temperatur: " + fmt(temp) + " °C"
+        ];
+
+        if (data.summer_stop_active) {
+            lines.push("SOMMERSTOP er aktivt.");
+        } else if (active > 0 && curves[active - 1]) {
+            const curve = curves[active - 1];
+
+            lines.push(
+                "Aktiv: " +
+                (curve.full_day ? "Non-Stop" : "Kurve " + active)
+            );
+        }
+
+        lines.push(
+            "Kurveskift: Temperaturen skal være på den " +
+            "anden side af kurvegrænsen i 10 minutter."
+        );
+
+        lines.push(
+            "Øjeblikkeligt skift ved mindst 1,0 °C " +
+            "forbi den relevante kurvegrænse."
+        );
+
+        lines.push(
+            "Ingen temperaturhysterese mellem varmekurverne."
+        );
+
+        const pending = Number(data.pending_curve);
+        const seconds = data.seconds_until_curve_change;
+
+        if (
+            !data.summer_stop_active &&
+            Number.isInteger(pending) &&
+            pending > 0 &&
+            seconds !== null &&
+            seconds !== undefined &&
+            Number.isFinite(Number(seconds))
+        ) {
+            const minutes = Math.max(
+                1,
+                Math.ceil(Number(seconds) / 60)
+            );
+
+            lines.push(
+                "Skift til kurve " + pending +
+                " om " + minutes + " min"
+            );
+        }
+
+        el.textContent = lines.join("\n");
+        return result;
+    };
+})();
+</script>
+
+
+<!-- WOODY INPUT REFRESH PROTECTION -->
+<script>
+(() => {
+    const protectedValues = new WeakMap();
+
+    document.addEventListener("focusin", event => {
+        const el = event.target;
+
+        if (!el.matches("input, textarea, select"))
+            return;
+
+        protectedValues.set(el, {
+            value: el.value,
+            editing: true
+        });
+    }, true);
+
+    document.addEventListener("input", event => {
+        const el = event.target;
+
+        if (!el.matches("input, textarea, select"))
+            return;
+
+        const state = protectedValues.get(el);
+
+        if (state) {
+            state.value = el.value;
+            state.editing = true;
+        }
+    }, true);
+
+    document.addEventListener("focusout", event => {
+        const el = event.target;
+        const state = protectedValues.get(el);
+
+        if (state)
+            state.editing = false;
+    }, true);
+
+    const observer = new MutationObserver(() => {
+        for (const el of document.querySelectorAll(
+            "input:focus, textarea:focus, select:focus"
+        )) {
+            const state = protectedValues.get(el);
+
+            if (
+                state?.editing &&
+                el.value !== state.value
+            ) {
+                el.value = state.value;
+            }
+        }
+    });
+
+    observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["value"]
+    });
+})();
 </script>
 
 </body>
