@@ -1,0 +1,248 @@
+
+
+/* ============================================================
+   THREE CONTROL FIELDS - FINAL POLISH
+   ============================================================ */
+
+
+/* ------------------------------------------------------------
+   FIELD 1 - power + START/STOP + mode
+   ------------------------------------------------------------ */
+
+
+
+
+/*
+ * Do not use a Unicode power character.
+ * The Android browser rendered that as a missing glyph.
+ */
+
+
+
+
+/* power circle */
+
+
+
+
+/* power vertical line */
+
+
+
+
+/* START / STOP directly right of button */
+
+
+
+
+/* operating mode directly underneath */
+
+
+
+
+/* ============================================================
+   FIELD 2 - timer information
+   ============================================================ */
+
+
+
+
+/* Remove generated TIMER heading */
+
+
+
+
+/*
+ * Summer stop must be above Next start.
+ */
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* ============================================================
+   FIELD 3 - alarm only
+   ============================================================ */
+
+
+
+
+/* Remove generated WARNING heading */
+
+
+
+
+/* Alarm may wrap inside its own field */
+
+
+
+
+
+
+
+/* ============================================================
+   MOBILE
+   Still exactly three fields in one row
+   ============================================================ */
+
+
+
+
+/* ============================================================
+   SETTINGS - POSITION EDITOR BUTTON
+   ============================================================ */
+
+#visualPositionEditorSetting {
+
+    display:flex;
+
+    align-items:center;
+    justify-content:space-between;
+
+    gap:16px;
+
+    padding:12px 0;
+
+    border-top:1px solid var(--border);
+}
+
+
+.woody-position-setting-copy {
+    min-width:0;
+}
+
+
+.woody-position-edit-button {
+    flex:0 0 auto;
+
+    min-width:70px;
+}
+
+
+/* ============================================================
+   POSITION EDITOR
+   ============================================================ */
+
+body.woody-position-editing
+#burnerVisualBody
+.burner-plant-stage {
+
+    outline:
+        2px dashed rgba(65,200,255,.75);
+
+    outline-offset:3px;
+}
+
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-reading {
+
+    cursor:move !important;
+
+    touch-action:none !important;
+
+    user-select:none !important;
+    -webkit-user-select:none !important;
+
+    border-radius:5px !important;
+
+    outline:
+        1px dashed rgba(65,200,255,.9) !important;
+
+    background:
+        rgba(0,80,120,.18) !important;
+}
+
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-reading.woody-position-active {
+
+    outline:
+        2px solid #35c8ff !important;
+
+    background:
+        rgba(0,130,190,.30) !important;
+
+    z-index:100 !important;
+}
+
+
+/* Toolbar */
+
+#woodyPositionEditorToolbar {
+
+    display:none;
+
+    position:sticky;
+
+    top:8px;
+
+    z-index:1000;
+
+    align-items:center;
+    justify-content:space-between;
+
+    gap:8px;
+
+    margin:0 0 8px 0;
+
+    padding:7px 9px;
+
+    border:
+        1px solid rgba(65,200,255,.55);
+
+    border-radius:9px;
+
+    background:
+        rgba(12,20,29,.96);
+
+    box-shadow:
+        0 4px 16px rgba(0,0,0,.25);
+}
+
+
+body.woody-position-editing
+#woodyPositionEditorToolbar {
+    display:flex;
+}
+
+
+.woody-position-editor-info {
+
+    min-width:0;
+
+    font-size:10px;
+
+    color:var(--muted);
+}
+
+
+.woody-position-editor-actions {
+
+    display:flex;
+
+    gap:5px;
+
+    flex:0 0 auto;
+}
+
+
+.woody-position-editor-actions .btn {
+
+    padding:5px 8px;
+
+    min-height:28px;
+
+    font-size:10px;
+}
+

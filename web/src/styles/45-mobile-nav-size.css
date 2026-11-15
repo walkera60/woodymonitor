@@ -1,0 +1,13 @@
+
+@media (max-width: 700px) {
+    .topbar .top-nav .nav-btn,
+    .topbar .top-nav .nav-btn span {
+        font-size: 12px !important;
+        padding-left: 7px !important;
+        padding-right: 7px !important;
+    }
+
+    .topbar .top-nav {
+        gap: 2px !important;
+    }
+}

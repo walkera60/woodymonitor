@@ -21,8 +21,10 @@ logs/
 # Backups
 *.backup*
 *.bak
+*.bak-*
 *.before-*
 *.live-backup
+backups/
 
 # Local configuration / secrets
 .env
@@ -39,3 +41,7 @@ Thumbs.db
 *.tmp
 *.swp
 *~
+
+# Development/browser test artifacts
+.venv-tests/
+test-results/

@@ -1,0 +1,225 @@
+
+
+/* ============================================================
+   VISUAL BURNER V4
+   Final component-relative positioning
+   ============================================================ */
+
+
+/* ---------- Outdoor: top-right above silo ---------- */
+
+#burnerVisualBody .plant-radiator {
+    display:block !important;
+
+    left:auto !important;
+    right:3.2% !important;
+    top:7.5% !important;
+
+    transform:none !important;
+
+    text-align:right !important;
+}
+
+#burnerVisualBody .plant-radiator::before {
+    content:"Outdoor " !important;
+}
+
+
+/* ---------- Hot water: CENTER of coil ---------- */
+
+#burnerVisualBody .plant-hotwater {
+    left:8.5% !important;
+    top:65.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    padding:4px 6px !important;
+
+    background:rgba(0,0,0,.48) !important;
+    border-radius:6px !important;
+
+    box-shadow:
+        0 2px 7px rgba(0,0,0,.55) !important;
+
+    text-align:center !important;
+}
+
+
+/* ---------- Flow: directly ABOVE pump ---------- */
+
+#burnerVisualBody .plant-flow {
+    left:37.2% !important;
+    top:43.8% !important;
+
+    transform:translate(-50%,-100%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ---------- Return: above PURPLE pipe ---------- */
+
+#burnerVisualBody .plant-return {
+    left:44.0% !important;
+    top:82.2% !important;
+
+    transform:translate(-50%,-100%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ---------- Boiler red front ---------- */
+
+#burnerVisualBody .plant-boiler-temp {
+    left:52.7% !important;
+    top:53.8% !important;
+
+    transform:translate(-50%,-50%) !important;
+}
+
+#burnerVisualBody .plant-power {
+    left:52.7% !important;
+    top:62.7% !important;
+
+    transform:translate(-50%,-50%) !important;
+}
+
+#burnerVisualBody .plant-power-kw {
+    left:52.7% !important;
+    top:71.6% !important;
+
+    transform:translate(-50%,-50%) !important;
+}
+
+
+/* ---------- Flue: RIGHT of chimney ---------- */
+
+#burnerVisualBody .plant-flue {
+    left:57.3% !important;
+    top:27.0% !important;
+
+    transform:none !important;
+
+    text-align:left !important;
+}
+
+
+/* ---------- Burner red side ---------- */
+
+#burnerVisualBody .plant-chute {
+    left:65.7% !important;
+    top:59.3% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+#burnerVisualBody .plant-light {
+    left:65.7% !important;
+    top:68.2% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ---------- Pellet window ---------- */
+
+#burnerVisualBody .plant-silo-kg {
+    left:86.4% !important;
+    top:50.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+#burnerVisualBody .plant-silo-percent {
+    left:86.4% !important;
+    top:58.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ============================================================
+   Better visual hierarchy
+   ============================================================ */
+
+#burnerVisualBody .plant-boiler-temp,
+#burnerVisualBody .plant-power,
+#burnerVisualBody .plant-power-kw,
+#burnerVisualBody .plant-chute,
+#burnerVisualBody .plant-light,
+#burnerVisualBody .plant-silo-kg,
+#burnerVisualBody .plant-silo-percent {
+    text-shadow:
+        0 1px 2px #000,
+        0 0 4px #000,
+        0 0 7px rgba(0,0,0,.9) !important;
+}
+
+
+/* ============================================================
+   CONTROLS ALWAYS ABOVE IMAGE
+   ============================================================ */
+
+.burner-modern-card {
+    display:flex !important;
+    flex-direction:column !important;
+}
+
+
+
+#burnerClassicBody,
+#burnerVisualBody {
+    order:2 !important;
+}
+
+.burner-cleaning-bottom {
+    order:3 !important;
+}
+
+
+/* ============================================================
+   MOBILE
+   Do NOT change data coordinates.
+   ============================================================ */
+
+@media (max-width:700px) {
+
+    
+
+    #burnerVisualBody {
+        order:2 !important;
+        position:relative !important;
+    }
+
+    .burner-cleaning-bottom {
+        order:3 !important;
+    }
+
+    /*
+       Header can wrap, but stays completely above image.
+    */
+    
+
+    
+
+    /*
+       Same exact % positions as desktop.
+    */
+    #burnerVisualBody .plant-reading {
+        font-size:clamp(8px,2.8vw,13px) !important;
+    }
+
+    #burnerVisualBody .plant-hotwater {
+        padding:2px 3px !important;
+    }
+}
+

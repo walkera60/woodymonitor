@@ -1,0 +1,21 @@
+
+(function(){
+"use strict";
+const base="/api/v1/ai", el=id=>document.getElementById("wai-"+id);
+const fields={"schedule-enabled":"schedule_enabled","schedule-weekday":"schedule_weekday","schedule-time":"schedule_time","schedule-interval":"schedule_interval_days",enabled:"enabled",model:"gemini_model",days:"analysis_days",target:"target_indoor_temp",context:"ai_context","email-enabled":"email_enabled",to:"email_to",host:"smtp_host",port:"smtp_port",security:"smtp_security",user:"smtp_username",from:"smtp_from"};
+let busy=false,timer=null;
+async function request(path,method="GET",body){const r=await fetch(base+path,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"HTTP "+r.status);return d;}
+function message(t){el("status").textContent=t;}
+function setModel(value,names){const e=el("model");e.replaceChildren();for(const name of [...new Set([value,...names])]){const o=document.createElement("option");o.value=name;o.textContent=name;e.append(o);}e.value=value;}
+async function models(){const selected=el("model").value;try{const d=await request("/models");setModel(selected,d.models);message("Modeloversigt hentet. Den gemte model er bevaret.");}catch(e){message("Modeloversigt: "+e.message);}}
+async function refreshSchedule(){try{const d=await request("/schedule");const e=el("schedule-info");if(e)e.textContent="Next: "+(d.next_run||"-")+" | Last started: "+(d.last_started||"-")+" | Last e-mail: "+(d.last_email||"-");}catch(err){const e=el("schedule-info");if(e)e.textContent="Schedule status unavailable: "+err.message;}}
+async function load(){try{const d=(await request("/settings")).settings;setModel(d.gemini_model||"gemini-3.8-flash",["gemini-3.8-flash"]);for(const [id,key] of Object.entries(fields)){const e=el(id);if(e.type==="checkbox")e.checked=!!d[key];else e.value=d[key]??"";}el("key").value="";el("password").value="";message("Settings loaded. Gemini key: "+(d.gemini_api_key_configured?"saved":"missing")+". SMTP password: "+(d.smtp_password_configured?"saved":"missing")+".");await status();await refreshSchedule();}catch(e){message("Error: "+e.message);}}
+async function save(){const d={};for(const [id,key] of Object.entries(fields)){const e=el(id);d[key]=e.type==="checkbox"?e.checked:(e.type==="number"||id==="days"||id==="schedule-weekday")?Number(e.value):e.value.trim();}if(el("key").value.trim())d.gemini_api_key=el("key").value.trim();if(el("password").value)d.smtp_password=el("password").value;await request("/settings","PUT",d);el("key").value="";el("password").value="";message("AI-indstillinger gemt.");}
+async function report(){try{const d=await request("/report");el("report").textContent=d.report;el("report").style.display="block";}catch(e){message("Rapport: "+e.message);}}
+async function status(){try{const d=await request("/status"),j=d.job||{};busy=j.state==="running";el("run").disabled=busy;if(busy){message(j.message||"Analyzing…");if(!timer)timer=setInterval(status,3000);}else{if(timer){clearInterval(timer);timer=null;}if(j.state==="completed"||j.state==="failed")message(j.message);if(j.state==="completed"&&!el("report").textContent)await report();}}catch(e){message("Status error: "+e.message);}}
+async function run(){try{await save();const d=await request("/analyze","POST",{});el("report").textContent="";el("report").style.display="none";message(d.job.message);await status();}catch(e){message("Analysis could not be started: "+e.message);}}
+async function test(){try{await save();message("Sending test email…");const d=await request("/email/test","POST",{});message(d.message);}catch(e){message("Test email: "+e.message);}}
+function gmail(){el("host").value="smtp.gmail.com";el("port").value="465";el("security").value="ssl";message("Gmail SMTP er udfyldt. Indtast din Gmail-adresse og appadgangskode, og gem.");}
+el("save").addEventListener("click",()=>save().catch(e=>message("Gem fejl: "+e.message)));
+el("run").addEventListener("click",run);el("refresh").addEventListener("click",report);el("test").addEventListener("click",test);el("gmail").addEventListener("click",gmail);el("models").addEventListener("click",models);load();
+})();

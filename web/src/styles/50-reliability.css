@@ -1,0 +1,32 @@
+.live-data-status {
+    margin: 8px 0;
+    color: #aeb9ca;
+    font-size: 11px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.live-data-status[data-state="stale"],
+.live-data-status[data-state="unknown"] { color: #fbbf24; }
+.live-data-status[data-state="offline"] { color: #ff7373; }
+.connection[data-live-state="stale"] .connection-dot,
+.connection[data-live-state="unknown"] .connection-dot { background: #fbbf24 !important; }
+.connection[data-live-state="offline"] .connection-dot { background: #ff5b5b !important; }
+.system-backup-status {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.system-backup-status[data-state="error"],
+.system-backup-status[data-state="unavailable"] { color: #ff7373; }
+.system-backup-status[data-state="overdue"],
+.system-backup-status[data-state="running"] { color: #fbbf24; }
+.system-backup-status[data-state="healthy"] { color: #4ade80; }
+
+.woody-system-tile .live-data-status {
+    min-width: 0;
+    margin: 0;
+    text-align: right;
+}

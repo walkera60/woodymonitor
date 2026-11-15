@@ -1,0 +1,11 @@
+
+input[type="datetime-local"]#dashboardHistoryFra,
+input[type="datetime-local"]#dashboardHistoryTil,
+input[type="datetime-local"]#historyFra,
+input[type="datetime-local"]#historyTil {
+    background: #17212e !important;
+    color: #f2f4f7 !important;
+    border: 1px solid #46566a !important;
+    border-radius: 6px;
+    color-scheme: dark;
+}

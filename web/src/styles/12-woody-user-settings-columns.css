@@ -1,0 +1,51 @@
+
+
+.woody-user-settings-columns {
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:0;
+}
+
+.woody-user-settings-column {
+    min-width:0;
+    padding:0 22px;
+    border-right:1px solid var(--border);
+}
+
+.woody-user-settings-column:first-child {
+    padding-left:0;
+}
+
+.woody-user-settings-column:last-child {
+    padding-right:0;
+    border-right:none;
+}
+
+.woody-user-settings-heading {
+    font-size:14px;
+    font-weight:700;
+    margin-bottom:14px;
+}
+
+@media (max-width:900px) {
+
+    .woody-user-settings-columns {
+        grid-template-columns:1fr;
+    }
+
+    .woody-user-settings-column {
+        padding:18px 0;
+        border-right:none;
+        border-bottom:1px solid var(--border);
+    }
+
+    .woody-user-settings-column:first-child {
+        padding-top:0;
+    }
+
+    .woody-user-settings-column:last-child {
+        padding-bottom:0;
+        border-bottom:none;
+    }
+}
+

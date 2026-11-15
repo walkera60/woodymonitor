@@ -1,0 +1,387 @@
+
+
+/* ============================================================
+   WOODY MONITOR - FINAL VISUAL BURNER POSITIONS
+   ============================================================ */
+
+
+/* ------------------------------------------------------------
+   Common appearance
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-reading {
+    position:absolute !important;
+
+    right:auto !important;
+
+    font-weight:800 !important;
+
+    white-space:nowrap !important;
+
+    text-align:center !important;
+
+    pointer-events:none !important;
+
+    user-select:none !important;
+
+    text-shadow:
+        0 1px 2px #000,
+        0 0 4px #000,
+        0 0 7px rgba(0,0,0,.90) !important;
+}
+
+
+/* Only Outdoor gets text in front of the value */
+
+#burnerVisualBody .plant-radiator::before {
+    content:"Outdoor " !important;
+}
+
+
+/* Hot-water readability on white tank */
+
+#burnerVisualBody .plant-hotwater {
+    padding:2px 4px !important;
+
+    border-radius:5px !important;
+
+    background:rgba(0,0,0,.25) !important;
+
+    box-shadow:
+        0 2px 6px rgba(0,0,0,.30) !important;
+}
+
+
+/* ============================================================
+   DESKTOP
+   ============================================================ */
+
+
+/* Outdoor */
+
+#burnerVisualBody .plant-radiator {
+    left:90.62% !important;
+    top:0.06% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Hot water */
+
+#burnerVisualBody .plant-hotwater {
+    left:9.11% !important;
+    top:49.77% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Flow */
+
+#burnerVisualBody .plant-flow {
+    left:37.94% !important;
+    top:40.50% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Return */
+
+#burnerVisualBody .plant-return {
+    left:38.09% !important;
+    top:76.23% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Boiler temperature */
+
+#burnerVisualBody .plant-boiler-temp {
+    left:53.86% !important;
+    top:50.74% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Burner power % */
+
+#burnerVisualBody .plant-power {
+    left:53.86% !important;
+    top:60.44% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Burner power kW */
+
+#burnerVisualBody .plant-power-kw {
+    left:53.86% !important;
+    top:69.93% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Flue temperature */
+
+#burnerVisualBody .plant-flue {
+    left:59.43% !important;
+    top:11.11% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Chute temperature */
+
+#burnerVisualBody .plant-chute {
+    left:67.10% !important;
+    top:67.06% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Light */
+
+#burnerVisualBody .plant-light {
+    left:67.10% !important;
+    top:76.06% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Silo kg */
+
+#burnerVisualBody .plant-silo-kg {
+    left:89.00% !important;
+    top:41.42% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* Silo % */
+
+#burnerVisualBody .plant-silo-percent {
+    left:89.00% !important;
+    top:49.42% !important;
+
+    transform:
+        translate(-50%,-50%) !important;
+}
+
+
+/* ============================================================
+   CONTROLS
+   Start/Stop + timer + warnings ALWAYS ABOVE IMAGE
+   ============================================================ */
+
+.burner-modern-card {
+    display:flex !important;
+    flex-direction:column !important;
+}
+
+
+
+#burnerClassicBody,
+#burnerVisualBody {
+    order:2 !important;
+}
+
+.burner-cleaning-bottom {
+    order:3 !important;
+}
+
+
+
+
+
+
+
+
+/* ============================================================
+   MOBILE
+   ============================================================ */
+
+@media (max-width:700px) {
+
+    /*
+     * Keep controls above plant image.
+     */
+
+    
+
+    #burnerVisualBody {
+        order:2 !important;
+
+        position:relative !important;
+
+        clear:both !important;
+
+        width:calc(100% + 16px) !important;
+
+        margin-left:-8px !important;
+        margin-right:-8px !important;
+        margin-top:0 !important;
+    }
+
+    .burner-cleaning-bottom {
+        order:3 !important;
+    }
+
+    
+
+    
+
+    
+
+    
+
+    .burner-plant-stage,
+    .burner-plant-image {
+        width:100% !important;
+    }
+
+
+    /*
+     * Mobile text scaling.
+     */
+
+    #burnerVisualBody .plant-reading {
+        font-size:
+            clamp(8px,2.8vw,13px) !important;
+    }
+
+
+    /* --------------------------------------------------------
+       MOBILE POSITIONS
+       -------------------------------------------------------- */
+
+    #burnerVisualBody .plant-radiator {
+        left:90.61% !important;
+        top:0.00% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-hotwater {
+        left:9.50% !important;
+        top:48.78% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-flow {
+        left:37.70% !important;
+        top:40.89% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-return {
+        left:38.69% !important;
+        top:76.75% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-boiler-temp {
+        left:54.20% !important;
+        top:51.08% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-power {
+        left:54.20% !important;
+        top:60.77% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-power-kw {
+        left:54.20% !important;
+        top:70.28% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-flue {
+        left:60.60% !important;
+        top:3.87% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-chute {
+        left:67.00% !important;
+        top:67.17% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-light {
+        left:67.00% !important;
+        top:76.17% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-silo-kg {
+        left:89.11% !important;
+        top:40.09% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+
+    #burnerVisualBody .plant-silo-percent {
+        left:89.11% !important;
+        top:48.09% !important;
+
+        transform:
+            translate(-50%,-50%) !important;
+    }
+}
+
+
+/* Very narrow phones */
+
+@media (max-width:420px) {
+
+    #burnerVisualBody {
+        width:calc(100% + 20px) !important;
+
+        margin-left:-10px !important;
+        margin-right:-10px !important;
+    }
+}
+

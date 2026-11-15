@@ -1,0 +1,1968 @@
+
+/* Burner header: controls, operating details and alarm.
+   Keep header styles here, in cascade order. */
+.burner-modern-header {
+    align-items: center;
+    margin-bottom: 20px;
+}
+.burner-header-alarm {
+    padding: 7px 13px;
+    border-radius: 999px;
+    background: rgba(90, 200, 90, .10);
+    border: 1px solid rgba(90, 200, 90, .18);
+    color: #8fd86f;
+    font-weight: 700;
+}
+.burner-header-alarm {
+    display: flex !important;
+    align-items: center;
+    gap: 6px;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    color: var(--text) !important;
+    font-size: 13px;
+    font-weight: 650;
+    white-space: nowrap;
+}
+.burner-header-alarm .alarm-check {
+    color: #82d05b;
+    font-size: 17px;
+    font-weight: 900;
+}
+.burner-control-button {
+    min-width: 105px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 13px;
+    font-size: 12px;
+    font-weight: 700;
+}
+.burner-control-button.start {
+    background: rgba(52, 211, 153, .12);
+    border-color: rgba(52, 211, 153, .35);
+    color: var(--green);
+}
+.burner-control-button.stop {
+    background: rgba(248, 113, 113, .12);
+    border-color: rgba(248, 113, 113, .35);
+    color: #f87171;
+}
+.burner-control-button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+@media (max-width:700px) {
+    .burner-control-button {
+        min-width: 88px;
+        padding: 7px 9px;
+        font-size: 11px;
+    }
+}
+.burner-status-under-title {
+    margin-top: 3px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+.burner-modern-card #burnerStatus {
+    color: #fbbf24 !important;
+}
+.burner-modern-card #burnerStatus.status-running {
+    color: #34d399 !important;
+}
+.burner-control-button {
+    width: 46px !important;
+    height: 46px !important;
+    min-width: 46px !important;
+    min-height: 46px !important;
+    flex: 0 0 46px;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    border: 3px solid currentColor !important;
+    background: radial-gradient(
+            circle at 50% 45%,
+            #202934 0%,
+            #151c24 70%,
+            #0b1016 100%
+        ) !important;
+    box-shadow: 0 2px 6px rgba(0,0,0,.55),
+        inset 0 1px 1px rgba(255,255,255,.08),
+        inset 0 -2px 3px rgba(0,0,0,.5);
+    line-height: 1;
+    transition: color .20s ease,
+        border-color .20s ease,
+        box-shadow .20s ease,
+        transform .08s ease;
+}
+.burner-control-button::before {
+    position: absolute;
+    width: 19px;
+    height: 19px;
+    left: 50%;
+    top: 53%;
+    transform: translate(-50%,-50%);
+    border: 4px solid currentColor;
+}
+.burner-control-button::after {
+    width: 4px;
+    height: 18px;
+    border-radius: 4px;
+}
+.burner-control-button.start {
+    color: #35d018 !important;
+    border-color: #35d018 !important;
+    box-shadow: 0 2px 6px rgba(0,0,0,.55),
+        0 0 7px rgba(53,208,24,.22),
+        inset 0 1px 1px rgba(255,255,255,.08);
+}
+.burner-control-button.stop {
+    color: #f12626 !important;
+    border-color: #f12626 !important;
+    box-shadow: 0 2px 6px rgba(0,0,0,.55),
+        0 0 7px rgba(241,38,38,.22),
+        inset 0 1px 1px rgba(255,255,255,.08);
+}
+.burner-control-button:hover {
+    transform: scale(1.04);
+}
+.burner-control-button:active {
+    transform: scale(.94);
+}
+.burner-control-button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+    transform: none;
+}
+@media (max-width:700px) {
+    .burner-control-button {
+        width: 42px !important;
+        height: 42px !important;
+        min-width: 42px !important;
+        min-height: 42px !important;
+        flex-basis: 42px;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-button::before {
+        width: 17px;
+        height: 17px;
+        border-width: 3px;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-button::after {
+        width: 3px;
+        height: 16px;
+        top: 8px;
+    }
+}
+.burner-control-wrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+.burner-control-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    line-height: 1;
+    text-align: center;
+    color: var(--muted);
+}
+.burner-control-wrapper:has(.burner-control-button.start)
+.burner-control-label {
+    color: #35d018;
+}
+.burner-control-wrapper:has(.burner-control-button.stop)
+.burner-control-label {
+    color: #f12626;
+}
+.burner-control-button {
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    min-height: 40px !important;
+    flex: 0 0 40px !important;
+    border-width: 3px !important;
+}
+.burner-control-button::before {
+    width: 16px !important;
+    height: 16px !important;
+    border-width: 3px !important;
+}
+.burner-control-button::after {
+    width: 3px !important;
+    height: 15px !important;
+    top: 8px !important;
+}
+.burner-control-wrapper {
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+}
+.burner-control-label {
+    font-size: 9px !important;
+    font-weight: 700 !important;
+    letter-spacing: .08em !important;
+}
+@media (max-width:700px) {
+    .burner-control-button {
+        width: 36px !important;
+        height: 36px !important;
+        min-width: 36px !important;
+        min-height: 36px !important;
+        flex-basis: 36px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-button::before {
+        width: 14px !important;
+        height: 14px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-button::after {
+        height: 13px !important;
+        top: 7px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-label {
+        font-size: 8px !important;
+    }
+}
+@media (max-width: 760px) {
+    .burner-modern-header {
+        order: 1;
+    }
+}
+.burner-control-wrapper {
+    gap: 9px !important;
+}
+.burner-control-button {
+    width: 48px !important;
+    height: 48px !important;
+    min-width: 48px !important;
+    min-height: 48px !important;
+    flex: 0 0 48px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    position: relative;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 50% !important;
+    font-size: 0 !important;
+    cursor: pointer;
+    transition: transform .12s ease,
+        box-shadow .15s ease,
+        background .15s ease;
+}
+.burner-control-button::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    border: 3px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    box-sizing: border-box;
+}
+.burner-control-button::after {
+    content: "";
+    position: absolute;
+    width: 3px;
+    height: 13px;
+    left: 50%;
+    top: 9px;
+    transform: translateX(-50%);
+    border-radius: 3px;
+    background: currentColor;
+}
+.burner-control-button:hover:not(:disabled) {
+    transform: scale(1.05);
+}
+.burner-control-button:active:not(:disabled) {
+    transform: scale(.95);
+}
+.burner-control-button.start {
+    color: #20e86b !important;
+    border: 3px solid #20e86b !important;
+    background: radial-gradient(
+            circle at 50% 45%,
+            rgba(32,232,107,.20) 0%,
+            rgba(18,90,52,.18) 55%,
+            rgba(7,20,14,.95) 100%
+        ) !important;
+    box-shadow: 0 0 9px rgba(32,232,107,.25),
+        inset 0 0 8px rgba(32,232,107,.12) !important;
+}
+.burner-control-button.stop {
+    color: #fff !important;
+    border: 3px solid #ff3b30 !important;
+    background: radial-gradient(
+            circle at 45% 38%,
+            #ff6158 0%,
+            #f22f27 52%,
+            #a30f0a 100%
+        ) !important;
+    box-shadow: 0 0 12px rgba(255,59,48,.38),
+        inset 0 1px 2px rgba(255,255,255,.25) !important;
+}
+.burner-control-label {
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    line-height: 1 !important;
+    text-transform: uppercase;
+}
+.burner-modern-header {
+    width: 100%;
+}
+.burner-header-left {
+    width: 100%;
+}
+@media (max-width:700px) {
+    .burner-control-button {
+        width: 50px !important;
+        height: 50px !important;
+        min-width: 50px !important;
+        min-height: 50px !important;
+        flex-basis: 50px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-label {
+        font-size: 10px !important;
+    }
+}
+.burner-modern-header {
+    z-index: 30 !important;
+    margin: 0 0 10px 0 !important;
+}
+.burner-control-wrapper {
+    display: flex !important;
+    align-items: center !important;
+    margin: 0 !important;
+}
+.burner-status-line {
+    margin: 0 !important;
+}
+@media (max-width:700px) {
+    .burner-header-left {
+        gap: 7px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-status-line {
+        flex: 1 1 180px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-status-line .burner-header-alarm {
+        top: auto !important;
+        left: auto !important;
+        right: auto !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-header {
+        margin-bottom: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-status-line {
+        position: relative !important;
+    }
+}
+.burner-modern-header {
+    display: block !important;
+    z-index: 50 !important;
+}
+.burner-header-left {
+    flex-direction: row !important;
+}
+.burner-control-wrapper {
+    position: relative !important;
+    flex: 0 0 auto !important;
+}
+.burner-status-line {
+    flex-direction: row !important;
+}
+@media (max-width:700px) {
+    .burner-modern-header {
+        z-index: 50 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-wrapper {
+        order: 1 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-status-line {
+        order: 2 !important;
+        width: auto !important;
+    }
+}
+.burner-modern-header {
+    order: 1 !important;
+    position: relative !important;
+    width: 100% !important;
+    z-index: 20 !important;
+    margin-bottom: 8px !important;
+}
+.burner-header-left {
+    position: relative !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    width: 100% !important;
+    gap: 8px !important;
+}
+.burner-status-line {
+    position: relative !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    flex: 1 1 auto !important;
+    gap: 7px !important;
+}
+.burner-status-line .burner-header-alarm {
+    position: relative !important;
+    top: auto !important;
+    right: auto !important;
+    bottom: auto !important;
+    left: auto !important;
+    transform: none !important;
+    margin-left: auto !important;
+}
+@media (max-width:700px) {
+    .burner-modern-header {
+        order: 1 !important;
+        position: relative !important;
+        display: block !important;
+        width: 100% !important;
+        margin: 0 0 8px 0 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-header-left {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        width: 100% !important;
+        gap: 6px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-control-wrapper {
+        flex: 0 0 auto !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-status-line {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        flex: 1 1 170px !important;
+        gap: 5px !important;
+        margin: 0 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-status-line .burner-header-alarm {
+        position: relative !important;
+        margin-left: 0 !important;
+        transform: none !important;
+    }
+}
+.burner-modern-card .burner-modern-header {
+    margin: 0 0 12px 0 !important;
+}
+.burner-modern-card .burner-header-left {
+    grid-template-columns: minmax(92px, .72fr)
+        minmax(105px, .90fr)
+        minmax(150px, 1.45fr) !important;
+    grid-template-rows: auto auto !important;
+}
+.burner-modern-card .burner-control-wrapper {
+    position: relative !important;
+    flex-direction: row !important;
+    gap: 8px !important;
+    min-height: 62px !important;
+    padding: 9px 10px !important;
+}
+.burner-modern-card
+.burner-control-button {
+    flex: 0 0 38px !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+    line-height: 1 !important;
+}
+.burner-modern-card
+.burner-control-button::before {
+    font-size: 24px !important;
+}
+.burner-modern-card
+.burner-control-button.start {
+    border: 1px solid rgba(53,200,120,.55) !important;
+    background: rgba(53,200,120,.12) !important;
+}
+.burner-modern-card
+.burner-control-button.stop {
+    border: 1px solid rgba(255,92,92,.55) !important;
+    background: rgba(255,92,92,.12) !important;
+}
+.burner-modern-card
+.burner-control-button:disabled {
+    cursor: not-allowed !important;
+}
+.burner-modern-card
+.burner-control-label {
+    font-size: 13px !important;
+    letter-spacing: .02em !important;
+}
+.burner-modern-card
+.burner-control-wrapper:has(.burner-control-button.start)
+.burner-control-label {
+    color: var(--green) !important;
+}
+.burner-modern-card
+.burner-control-wrapper:has(.burner-control-button.stop)
+.burner-control-label {
+    color: var(--red) !important;
+}
+.burner-modern-card .burner-status-line {
+    grid-column: 2 / 4 !important;
+    grid-row: 1 / 3 !important;
+    display: grid !important;
+    grid-template-columns: minmax(105px, .8fr)
+        minmax(150px, 1.35fr) !important;
+    grid-template-rows: auto auto !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+.burner-modern-card
+#burnerStatus {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-width: 0 !important;
+    min-height: 62px !important;
+    margin: 0 !important;
+    padding: 9px 10px !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 10px !important;
+    background: rgba(255,255,255,.025) !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    text-align: center !important;
+    white-space: normal !important;
+}
+.burner-modern-card
+#advancedTimerBurnerBadge {
+    position: static !important;
+    width: auto !important;
+    margin: 0 !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    white-space: normal !important;
+}
+.burner-modern-card
+#weatherCompensationBurnerBadge {
+    position: static !important;
+    width: auto !important;
+    margin: 0 !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    white-space: normal !important;
+}
+.burner-modern-card
+#summerStopBurnerBadge {
+    position: static !important;
+    width: auto !important;
+    margin: 0 !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    white-space: normal !important;
+}
+.burner-modern-card
+#burnerNextSchedule {
+    position: static !important;
+    width: auto !important;
+    margin: 0 !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    white-space: normal !important;
+}
+.burner-modern-card
+#burnerNextSchedule {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 62px !important;
+    padding: 9px 12px !important;
+    border: 1px solid rgba(53,200,120,.28) !important;
+    background: rgba(53,200,120,.07) !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    text-align: center !important;
+}
+.burner-modern-card
+#advancedTimerBurnerBadge {
+    min-height: 30px !important;
+    padding: 6px 9px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    text-align: center !important;
+}
+.burner-modern-card
+#weatherCompensationBurnerBadge {
+    min-height: 30px !important;
+    padding: 6px 9px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    text-align: center !important;
+}
+.burner-modern-card
+#summerStopBurnerBadge {
+    min-height: 30px !important;
+    padding: 6px 9px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    text-align: center !important;
+}
+.burner-modern-card
+.burner-header-alarm {
+    grid-column: 1 / 3 !important;
+    grid-row: 2 !important;
+    display: flex !important;
+    align-items: center !important;
+    min-width: 0 !important;
+    min-height: 38px !important;
+    margin: 0 !important;
+    padding: 7px 10px !important;
+    border: 1px solid rgba(255,209,102,.25) !important;
+    border-radius: 9px !important;
+    background: rgba(255,209,102,.055) !important;
+    font-size: 11px !important;
+    box-shadow: none !important;
+}
+.burner-modern-card
+.burner-header-alarm[style*="display:none"] {
+    display: none !important;
+}
+.burner-modern-card
+.burner-header-alarm[style*="display: none"] {
+    display: none !important;
+}
+@media (min-width:701px) {
+    .burner-modern-card .burner-header-left {
+        grid-template-columns: 125px
+            minmax(125px,.8fr)
+            minmax(190px,1.35fr) !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-modern-header {
+        margin-bottom: 10px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-header-left {
+        display: grid !important;
+        grid-template-columns: 88px
+            minmax(88px,.85fr)
+            minmax(128px,1.25fr) !important;
+        grid-template-rows: auto auto !important;
+        gap: 6px !important;
+        width: 100% !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-wrapper {
+        min-height: 54px !important;
+        gap: 6px !important;
+        padding: 7px !important;
+        border-radius: 9px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button {
+        flex-basis: 32px !important;
+        width: 32px !important;
+        min-width: 32px !important;
+        max-width: 32px !important;
+        height: 32px !important;
+        min-height: 32px !important;
+        max-height: 32px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button::before {
+        font-size: 20px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-label {
+        font-size: 10px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-status-line {
+        display: grid !important;
+        grid-template-columns: minmax(88px,.85fr)
+            minmax(128px,1.25fr) !important;
+        grid-template-rows: auto auto !important;
+        gap: 6px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    #burnerStatus {
+        min-height: 54px !important;
+        padding: 7px 5px !important;
+        border-radius: 9px !important;
+        font-size: 11px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    #burnerNextSchedule {
+        min-height: 54px !important;
+        padding: 6px 7px !important;
+        border-radius: 9px !important;
+        font-size: 10px !important;
+        line-height: 1.25 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    #advancedTimerBurnerBadge {
+        min-height: 26px !important;
+        padding: 4px 6px !important;
+        font-size: 9px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    #weatherCompensationBurnerBadge {
+        min-height: 26px !important;
+        padding: 4px 6px !important;
+        font-size: 9px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    #summerStopBurnerBadge {
+        min-height: 26px !important;
+        padding: 4px 6px !important;
+        font-size: 9px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-header-alarm {
+        min-height: 32px !important;
+        padding: 5px 7px !important;
+        border-radius: 8px !important;
+        font-size: 10px !important;
+    }
+}
+@media (max-width:390px) {
+    .burner-modern-card
+    .burner-header-left {
+        grid-template-columns: 78px
+            minmax(80px,.85fr)
+            minmax(112px,1.2fr) !important;
+    }
+}
+@media (max-width:390px) {
+    .burner-modern-card
+    .burner-control-label {
+        font-size: 9px !important;
+    }
+}
+@media (max-width:390px) {
+    .burner-modern-card
+    #burnerStatus {
+        font-size: 10px !important;
+    }
+}
+@media (max-width:390px) {
+    .burner-modern-card
+    #burnerNextSchedule {
+        font-size: 9px !important;
+    }
+}
+.burner-modern-card
+.burner-control-wrapper
+.woody-control-field-label {
+    display: none !important;
+}
+.burner-modern-card .burner-modern-header {
+    width: 100% !important;
+    margin: 0 0 6px 0 !important;
+}
+.burner-modern-card .burner-header-left {
+    grid-template-columns: minmax(0, .90fr)
+        minmax(0, 1.15fr)
+        minmax(0, 1.15fr) !important;
+    grid-template-rows: 1fr !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+.burner-modern-card .burner-control-wrapper {
+    display: grid !important;
+    grid-template-columns: auto minmax(0,1fr) !important;
+    row-gap: 2px !important;
+    min-height: 64px !important;
+    padding: 8px 9px !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 10px !important;
+    background: rgba(255,255,255,.025) !important;
+    box-shadow: none !important;
+}
+.burner-modern-card .burner-control-button {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 36px !important;
+    min-width: 36px !important;
+    max-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+.burner-modern-card .burner-control-button::before {
+    content: "⏻" !important;
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    transform: none !important;
+    font-size: 22px !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    color: currentColor !important;
+}
+.burner-modern-card .burner-control-button::after {
+    content: none !important;
+    display: none !important;
+}
+.burner-modern-card .burner-control-button.start {
+    border: 1px solid rgba(53,200,120,.60) !important;
+    background: rgba(53,200,120,.11) !important;
+    color: var(--green) !important;
+}
+.burner-modern-card .burner-control-button.stop {
+    border: 1px solid rgba(255,92,92,.60) !important;
+    background: rgba(255,92,92,.11) !important;
+    color: var(--red) !important;
+}
+.burner-modern-card .burner-control-button:disabled {
+    opacity: .55 !important;
+}
+.burner-modern-card .burner-control-label {
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    padding: 0 !important;
+    font-weight: 700 !important;
+    line-height: 1.1 !important;
+    white-space: nowrap !important;
+    transform: none !important;
+}
+.burner-modern-card
+.burner-control-wrapper
+#burnerStatus {
+    display: block !important;
+    min-width: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    font-weight: 700 !important;
+    line-height: 1.15 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+.burner-modern-card .woody-burner-timer-field {
+    min-height: 64px !important;
+    padding: 8px 10px !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 10px !important;
+    background: rgba(255,255,255,.025) !important;
+}
+.burner-modern-card .woody-burner-field-title {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: var(--muted) !important;
+    font-size: 9px !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    letter-spacing: .06em !important;
+    text-transform: uppercase !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#burnerNextSchedule {
+    position: static !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    align-self: auto !important;
+    justify-self: auto !important;
+    width: auto !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#advancedTimerBurnerBadge {
+    position: static !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    align-self: auto !important;
+    justify-self: auto !important;
+    width: auto !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    font-size: 10px !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+    text-align: left !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#weatherCompensationBurnerBadge {
+    position: static !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    align-self: auto !important;
+    justify-self: auto !important;
+    width: auto !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    font-size: 10px !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+    text-align: left !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#summerStopBurnerBadge {
+    position: static !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    align-self: auto !important;
+    justify-self: auto !important;
+    max-width: 100% !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    font-weight: 600 !important;
+    line-height: 1.2 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#burnerNextSchedule {
+    color: var(--green) !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#summerStopBurnerBadge {
+    color: #ff7d8b !important;
+}
+.burner-modern-card .woody-burner-alarm-field {
+    align-items: flex-start !important;
+    min-height: 64px !important;
+    padding: 8px 10px !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 10px !important;
+    background: rgba(255,255,255,.025) !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+.burner-header-alarm {
+    flex-wrap: wrap !important;
+    max-width: 100% !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    font-weight: 600 !important;
+    text-align: left !important;
+    overflow-wrap: anywhere !important;
+    word-break: normal !important;
+}
+@media (max-width:700px) {
+    .burner-modern-card .burner-header-left {
+        grid-template-columns: minmax(88px,.90fr)
+            minmax(100px,1.05fr)
+            minmax(100px,1.05fr) !important;
+        grid-template-rows: 1fr !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-wrapper {
+        min-height: 58px !important;
+        border-radius: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field {
+        min-height: 58px !important;
+        padding: 6px !important;
+        border-radius: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-alarm-field {
+        min-height: 58px !important;
+        padding: 6px !important;
+        border-radius: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-wrapper {
+        grid-template-columns: 28px minmax(0,1fr) !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button {
+        width: 28px !important;
+        min-width: 28px !important;
+        max-width: 28px !important;
+        height: 28px !important;
+        min-height: 28px !important;
+        max-height: 28px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button::before {
+        font-size: 18px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-wrapper
+    #burnerStatus {
+        font-size: 9px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-field-title {
+        font-size: 8px !important;
+    }
+}
+@media (max-width:420px) {
+    .burner-modern-card .burner-header-left {
+        grid-template-columns: minmax(82px,.9fr)
+            minmax(94px,1.05fr)
+            minmax(94px,1.05fr) !important;
+        gap: 4px !important;
+    }
+}
+@media (max-width:420px) {
+    .burner-modern-card
+    .burner-control-wrapper {
+        padding: 5px !important;
+    }
+}
+@media (max-width:420px) {
+    .burner-modern-card
+    .woody-burner-timer-field {
+        padding: 5px !important;
+    }
+}
+@media (max-width:420px) {
+    .burner-modern-card
+    .woody-burner-alarm-field {
+        padding: 5px !important;
+    }
+}
+.burner-modern-card .burner-control-wrapper {
+    grid-template-columns: 34px minmax(0,1fr) !important;
+    grid-template-rows: auto auto !important;
+    column-gap: 8px !important;
+    row-gap: 3px !important;
+}
+.burner-modern-card .burner-control-button {
+    position: relative !important;
+    grid-column: 1 !important;
+    grid-row: 1 / 3 !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    max-height: 34px !important;
+    padding: 0 !important;
+    border-radius: 9px !important;
+    font-size: 0 !important;
+    overflow: visible !important;
+}
+.burner-modern-card .burner-control-button::before {
+    content: "" !important;
+    position: absolute !important;
+    left: 50% !important;
+    top: 50% !important;
+    width: 15px !important;
+    height: 15px !important;
+    border: 2px solid currentColor !important;
+    border-top-color: transparent !important;
+    border-radius: 50% !important;
+    background: none !important;
+    transform: translate(-50%,-43%) !important;
+    box-sizing: border-box !important;
+}
+.burner-modern-card .burner-control-button::after {
+    content: "" !important;
+    display: block !important;
+    position: absolute !important;
+    left: 50% !important;
+    top: 8px !important;
+    width: 2px !important;
+    height: 10px !important;
+    border: 0 !important;
+    border-radius: 2px !important;
+    background: currentColor !important;
+    transform: translateX(-50%) !important;
+}
+.burner-modern-card .burner-control-label {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    align-self: end !important;
+    margin: 0 !important;
+    font-size: 11px !important;
+    line-height: 1.05 !important;
+    text-align: left !important;
+}
+.burner-modern-card
+.burner-control-wrapper
+#burnerStatus {
+    grid-column: 2 !important;
+    grid-row: 2 !important;
+    align-self: start !important;
+    margin: 0 !important;
+    font-size: 10px !important;
+    text-align: left !important;
+}
+.burner-modern-card .woody-burner-timer-field {
+    gap: 4px !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#summerStopBurnerBadge {
+    order: 1 !important;
+    display: block;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 10px !important;
+    line-height: 1.15 !important;
+    text-align: left !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#weatherCompensationBurnerBadge {
+    order: 3 !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#burnerNextSchedule {
+    margin: 0 !important;
+    font-size: 10px !important;
+    line-height: 1.15 !important;
+    text-align: left !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+.woody-burner-field-title {
+    display: none !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+.burner-header-alarm {
+    align-items: flex-start !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+    white-space: normal !important;
+    overflow: visible !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+#burnerAlarm {
+    word-break: normal !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+#burnerAlarmLabel {
+    word-break: normal !important;
+}
+@media (max-width:700px) {
+    .burner-modern-card .burner-header-left {
+        grid-template-columns: minmax(0,.92fr)
+            minmax(0,1.12fr)
+            minmax(0,1.12fr) !important;
+        gap: 5px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card .burner-control-wrapper {
+        grid-template-columns: 30px minmax(0,1fr) !important;
+        column-gap: 6px !important;
+        padding: 6px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card .burner-control-button {
+        width: 30px !important;
+        min-width: 30px !important;
+        max-width: 30px !important;
+        height: 30px !important;
+        min-height: 30px !important;
+        max-height: 30px !important;
+        border-radius: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button::before {
+        width: 14px !important;
+        height: 14px !important;
+        border-width: 2px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button::after {
+        top: 6px !important;
+        width: 2px !important;
+        height: 10px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-wrapper
+    #burnerStatus {
+        font-size: 8.5px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #summerStopBurnerBadge {
+        font-size: 8.5px !important;
+        line-height: 1.15 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #advancedTimerBurnerBadge {
+        font-size: 8.5px !important;
+        line-height: 1.15 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #weatherCompensationBurnerBadge {
+        font-size: 8.5px !important;
+        line-height: 1.15 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #burnerNextSchedule {
+        font-size: 8.5px !important;
+        line-height: 1.15 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-alarm-field
+    .burner-header-alarm {
+        font-size: 8.5px !important;
+        line-height: 1.15 !important;
+    }
+}
+.burner-modern-card .burner-control-wrapper {
+    min-height: 44px !important;
+    padding: 5px 8px !important;
+}
+.burner-modern-card .woody-burner-timer-field {
+    min-height: 44px !important;
+    padding: 5px 8px !important;
+}
+.burner-modern-card .woody-burner-alarm-field {
+    min-height: 44px !important;
+    padding: 5px 8px !important;
+}
+.burner-modern-card .burner-control-wrapper {
+    grid-template-columns: 30px minmax(0,1fr) !important;
+    column-gap: 7px !important;
+    row-gap: 1px !important;
+}
+.burner-modern-card .burner-control-button {
+    width: 30px !important;
+    min-width: 30px !important;
+    max-width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    max-height: 30px !important;
+    border-radius: 8px !important;
+}
+.burner-modern-card
+.burner-control-button::before {
+    width: 13px !important;
+    height: 13px !important;
+}
+.burner-modern-card
+.burner-control-button::after {
+    top: 6px !important;
+    height: 9px !important;
+}
+.burner-modern-card .burner-control-label {
+    font-size: 10px !important;
+    line-height: 1 !important;
+}
+.burner-modern-card
+.burner-control-wrapper
+#burnerStatus {
+    font-size: 9px !important;
+    line-height: 1.05 !important;
+}
+.burner-modern-card
+.woody-burner-timer-field {
+    gap: 2px !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#summerStopBurnerBadge {
+    min-height: 0 !important;
+    line-height: 1.1 !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#advancedTimerBurnerBadge {
+    min-height: 0 !important;
+    line-height: 1.1 !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#weatherCompensationBurnerBadge {
+    min-height: 0 !important;
+    line-height: 1.1 !important;
+}
+.burner-modern-card
+.woody-burner-timer-field
+#burnerNextSchedule {
+    min-height: 0 !important;
+    line-height: 1.1 !important;
+}
+@media (max-width:700px) {
+    .burner-modern-card .burner-control-wrapper {
+        min-height: 42px !important;
+        padding: 4px 5px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card .woody-burner-timer-field {
+        min-height: 42px !important;
+        padding: 4px 5px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card .woody-burner-alarm-field {
+        min-height: 42px !important;
+        padding: 4px 5px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card .burner-control-wrapper {
+        grid-template-columns: 27px minmax(0,1fr) !important;
+        column-gap: 5px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button {
+        width: 27px !important;
+        min-width: 27px !important;
+        max-width: 27px !important;
+        height: 27px !important;
+        min-height: 27px !important;
+        max-height: 27px !important;
+        border-radius: 7px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button::before {
+        width: 12px !important;
+        height: 12px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-button::after {
+        top: 5px !important;
+        height: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-label {
+        font-size: 9px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .burner-control-wrapper
+    #burnerStatus {
+        font-size: 8px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field {
+        gap: 1px !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #summerStopBurnerBadge {
+        font-size: 8px !important;
+        line-height: 1.1 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #advancedTimerBurnerBadge {
+        font-size: 8px !important;
+        line-height: 1.1 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #weatherCompensationBurnerBadge {
+        font-size: 8px !important;
+        line-height: 1.1 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-timer-field
+    #burnerNextSchedule {
+        font-size: 8px !important;
+        line-height: 1.1 !important;
+    }
+}
+@media (max-width:700px) {
+    .burner-modern-card
+    .woody-burner-alarm-field
+    .burner-header-alarm {
+        font-size: 8px !important;
+        line-height: 1.1 !important;
+    }
+}
+.burner-modern-card
+.woody-burner-alarm-field {
+    align-items: stretch !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+.burner-header-alarm {
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    min-height: 0 !important;
+    height: auto !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+#burnerAlarmIcon {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 0 0 auto !important;
+    margin: 0 5px 0 0 !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+#burnerAlarmLabel {
+    align-self: center !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1.15 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+.burner-modern-card
+.woody-burner-alarm-field
+#burnerAlarm {
+    align-self: center !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1.15 !important;
+}
+.burner-header-left {
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+.burner-header-left .burner-status-under-title {
+    margin-top: 0;
+    margin-left: 8px;
+    flex: 0 0 auto;
+    align-self: center;
+}
+.burner-header-left .advanced-timer-burner-badge {
+    margin-top: 5px;
+}
+@media (max-width:700px) {
+    .burner-modern-header {
+        gap: 8px;
+    }
+}
+@media (max-width:700px) {
+    .burner-header-left {
+        gap: 7px;
+    }
+}
+@media (max-width:700px) {
+    .burner-header-left .burner-status-under-title {
+        margin-top: 0;
+        margin-left: 5px;
+        align-self: center;
+        font-size: 11px;
+    }
+}
+@media (max-width:700px) {
+    .burner-header-left .advanced-timer-burner-badge {
+        font-size: 10px;
+    }
+}
+.burner-modern-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+.burner-header-left {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.burner-status-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin-top: 4px;
+}
+.burner-status-line .burner-status-under-title {
+    margin: 0;
+    flex: 0 0 auto;
+}
+.burner-status-line .advanced-timer-burner-badge {
+    margin: 0;
+    flex: 0 0 auto;
+}
+.burner-status-line .burner-header-alarm {
+    position: absolute;
+    right: 18px;
+    top: 18px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+}
+.burner-modern-header {
+    position: relative;
+    padding-right: 145px;
+}
+@media (max-width: 760px) {
+    .burner-modern-header {
+        padding-right: 0;
+    }
+}
+@media (max-width: 760px) {
+    .burner-status-line {
+        gap: 6px 8px;
+    }
+}
+@media (max-width: 760px) {
+    .burner-status-line .burner-header-alarm {
+        position: static;
+        margin-left: auto;
+    }
+}
+.burner-modern-header {
+    align-items: center !important;
+}
+.burner-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.burner-header-left .burner-control-wrapper {
+    flex: 0 0 auto;
+    margin: 0;
+}
+.burner-header-left .burner-status-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    flex: 1 1 auto;
+}
+.burner-header-left .burner-status-under-title {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+}
+.burner-header-left .advanced-timer-burner-badge {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+}
+.burner-status-line .burner-header-alarm {
+    top: 50% !important;
+    transform: translateY(-50%);
+}
+@media (max-width: 760px) {
+    .burner-header-left {
+        flex-wrap: wrap;
+    }
+}
+@media (max-width: 760px) {
+    .burner-status-line .burner-header-alarm {
+        transform: none;
+    }
+}
+.burner-modern-card .burner-modern-header {
+    display: block !important;
+    padding: 0 !important;
+}
+.burner-modern-card .burner-header-left {
+    display: grid !important;
+    grid-template-columns: 99px minmax(0,1fr) min-content !important;
+    grid-template-rows: auto !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    width: 100% !important;
+}
+.burner-modern-card .burner-control-wrapper {
+    min-width: 0 !important;
+    width: auto !important;
+    max-width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 6px !important;
+    grid-row: 1 !important;
+    align-self: stretch !important;
+    align-content: center !important;
+    box-sizing: border-box !important;
+}
+.burner-modern-card .woody-burner-timer-field {
+    min-width: 0 !important;
+    width: auto !important;
+    max-width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 6px !important;
+    grid-row: 1 !important;
+    align-self: stretch !important;
+    align-content: center !important;
+    box-sizing: border-box !important;
+}
+.burner-modern-card .woody-burner-alarm-field {
+    min-width: 0 !important;
+    width: auto !important;
+    max-width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 6px !important;
+    grid-row: 1 !important;
+    align-self: stretch !important;
+    align-content: center !important;
+    box-sizing: border-box !important;
+}
+.burner-modern-card .burner-control-wrapper {
+    grid-column: 1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 3px !important;
+}
+.burner-modern-card .woody-burner-timer-field {
+    grid-column: 2 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
+    gap: 3px !important;
+    text-align: left !important;
+}
+.burner-modern-card .woody-burner-alarm-field {
+    grid-column: 3 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: flex-start !important;
+    text-align: left !important;
+    gap: 4px !important;
+    cursor: pointer;
+}
+.burner-modern-card .woody-burner-timer-field .woody-burner-field-title {
+    display: block !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+    font-weight: 700;
+    letter-spacing: .03em;
+    color: #cbd5e1;
+}
+.burner-modern-card .woody-burner-alarm-field .woody-burner-field-title {
+    display: block !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+    font-weight: 700;
+    letter-spacing: .03em;
+    color: #cbd5e1;
+}
+.burner-modern-card .woody-burner-timer-field .woody-burner-field-title {
+    display: none !important;
+}
+.burner-modern-card .woody-burner-alarm-field #burnerAlarm[data-empty="true"] {
+    display: none !important;
+}
+.burner-modern-card .woody-burner-timer-field > :is(#weatherCompensationBurnerBadge, #advancedTimerBurnerBadge, #summerStopBurnerBadge, #burnerNextSchedule, #burnerControlNotice) {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: none !important;
+    border: 0 !important;
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    text-align: left !important;
+}
+.burner-modern-card .woody-burner-timer-field > [hidden] {
+    display: none !important;
+}
+.burner-modern-card .woody-burner-timer-field #weatherCompensationBurnerBadge {
+    order: 1 !important;
+}
+.burner-modern-card .woody-burner-timer-field #advancedTimerBurnerBadge {
+    order: 2 !important;
+}
+.burner-modern-card .woody-burner-timer-field #summerStopBurnerBadge {
+    order: 3 !important;
+}
+.burner-modern-card .woody-burner-timer-field #burnerNextSchedule {
+    order: 4 !important;
+}
+.burner-modern-card .woody-burner-timer-field #burnerControlNotice {
+    order: 6 !important;
+}
+.burner-modern-card #advancedTimerBurnerBadge[data-operating="on"] {
+    color: #4ade80 !important;
+}
+.burner-modern-card #weatherCompensationBurnerBadge[data-operating="on"] {
+    color: #4ade80 !important;
+}
+.burner-modern-card #advancedTimerBurnerBadge[data-operating="off"] {
+    color: #9ca3af !important;
+}
+.burner-modern-card #weatherCompensationBurnerBadge[data-operating="off"] {
+    color: #9ca3af !important;
+}
+.burner-modern-card .woody-burner-alarm-field .burner-header-alarm {
+    position: static !important;
+    transform: none !important;
+    display: grid !important;
+    grid-template-columns: max-content minmax(min-content,1fr);
+    align-items: center !important;
+    text-align: left !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    gap: 3px !important;
+}
+/* Size the alarm column from its existing icon and one unbroken cleaning label.
+   Longer messages share the text cell and keep the existing wrapping/clamp. */
+.burner-modern-card .woody-burner-alarm-field .burner-header-alarm::after {
+    content: "Cleaning due";
+    visibility: hidden;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 1.15;
+    grid-column: 2;
+    grid-row: 1;
+}
+.burner-modern-card .woody-burner-alarm-field #burnerAlarmIcon {
+    grid-column: 1;
+    grid-row: 1;
+}
+.burner-modern-card .woody-burner-alarm-field #burnerAlarm {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+.burner-modern-card .woody-burner-alarm-field #burnerAlarmLabel {
+    display: none !important;
+}
+.burner-modern-card .woody-burner-alarm-field #burnerAlarm {
+    flex: 1 1 auto !important;
+    display: -webkit-box !important;
+    width: auto !important;
+    max-width: 100% !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    text-align: left !important;
+    font-size: 11px !important;
+}
+.burner-modern-card .burner-control-wrapper #burnerControlLabel {
+    align-self: center !important;
+    text-align: center !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+}
+.burner-modern-card .burner-control-wrapper #burnerStatus {
+    align-self: center !important;
+    text-align: center !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+}
+.burner-modern-card .woody-burner-alarm-field #burnerAlarmIcon {
+    align-self: center !important;
+    margin: 0 !important;
+}
+.burner-modern-card #burnerStatus {
+    max-width: 100% !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap !important;
+}
+.burner-modern-card .burner-status-line {
+    display: none !important;
+}
+.woody-burner-alarm-field:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+}
+@container woody-burner (max-width: 520px) {
+    .burner-modern-card .burner-header-left {
+        grid-template-columns: 52.8px minmax(0,1fr) min-content !important;
+        gap: 5px !important;
+    }
+}
+@container woody-burner (max-width: 520px) {
+    .burner-modern-card .burner-control-wrapper {
+        padding: 4px 2px !important;
+    }
+}
+@container woody-burner (max-width: 520px) {
+    .burner-modern-card .woody-burner-alarm-field {
+        padding: 4px 2px !important;
+    }
+}
+@container woody-burner (max-width: 520px) {
+    .burner-modern-card .woody-burner-timer-field {
+        padding: 6px 4px !important;
+    }
+}

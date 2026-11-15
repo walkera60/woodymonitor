@@ -1,0 +1,82 @@
+
+@media (max-width: 700px) {
+
+    .topbar {
+        display: grid !important;
+        grid-template-columns: auto auto 1fr auto auto;
+        align-items: center !important;
+        gap: 6px !important;
+        min-height: 42px !important;
+        padding: 4px 8px !important;
+    }
+
+    .mobile-menu-button {
+        grid-column: 1;
+        margin: 0 !important;
+        padding: 2px 4px !important;
+        border: 0 !important;
+        background: transparent !important;
+        font-size: 22px !important;
+        line-height: 1 !important;
+    }
+
+    .logo {
+        grid-column: 2;
+        display: flex !important;
+        align-items: center !important;
+        gap: 3px !important;
+        white-space: nowrap;
+        font-size: 13px !important;
+        font-weight: 700 !important;
+    }
+
+    .logo-fire {
+        font-size: 17px !important;
+    }
+
+    .connection {
+        grid-column: 4 / 6;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: flex-end !important;
+        gap: 7px !important;
+        margin: 0 !important;
+        white-space: nowrap;
+    }
+
+    .connection-dot,
+    .connection-text {
+        display: none !important;
+    }
+
+    #lastUpdate {
+        font-size: 12px !important;
+        opacity: .9;
+    }
+
+    #wifiSignal {
+        min-width: 28px;
+        text-align: right;
+        font-size: 12px !important;
+        letter-spacing: -1px;
+    }
+
+    .top-nav {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 390px) {
+    .logo {
+        font-size: 12px !important;
+    }
+
+    .logo-fire {
+        font-size: 16px !important;
+    }
+
+    #lastUpdate,
+    #wifiSignal {
+        font-size: 11px !important;
+    }
+}

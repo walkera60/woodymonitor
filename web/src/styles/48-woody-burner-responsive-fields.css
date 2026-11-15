@@ -1,0 +1,36 @@
+
+/* Keep all three fields in one row, sized to the card itself. */
+.burner-modern-card { container-name: woody-burner; container-type: inline-size; }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+.burner-alarm-dialog {
+    max-width: min(480px, calc(100vw - 48px)); box-sizing: border-box;
+    background: #17212e; color: #f2f4f7; border: 1px solid #46566a; border-radius: 10px;
+}
+.burner-alarm-dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.burner-alarm-dialog::backdrop { background: #0009; }
+

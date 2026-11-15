@@ -1,0 +1,4 @@
+# Separate from the running application's dependencies.
+playwright==1.64.1
+pyserial==3.5
+tzdata==2026.5; sys_platform == "win32"

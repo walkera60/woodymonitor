@@ -1,0 +1,196 @@
+
+
+/* Desktop: wrapper should behave like normal toolbar content */
+
+.woody-mobile-range-row {
+    display:flex;
+    align-items:center;
+    gap:6px;
+    flex-wrap:wrap;
+}
+
+
+/* Trend arrow sits after measurement unit */
+
+.burner-metric-value .burner-trend {
+    margin-left:6px;
+}
+
+
+/* ============================================================
+   MOBILE GRAPH CONTROLS
+   ============================================================ */
+
+@media (max-width:700px) {
+
+    /*
+     * Main toolbar becomes vertically organised.
+     */
+    .chart-toolbar {
+        display:flex !important;
+        flex-direction:column !important;
+        align-items:stretch !important;
+        gap:8px !important;
+    }
+
+
+    /*
+     * Left side:
+     * 1. scrolling range buttons
+     * 2. compact date range
+     */
+    .chart-toolbar-left {
+        display:flex !important;
+        flex-direction:column !important;
+        align-items:stretch !important;
+        width:100% !important;
+        gap:7px !important;
+    }
+
+
+    /*
+     * Time windows + Auto update:
+     * one horizontal row instead of ugly wrapping.
+     */
+    .woody-mobile-range-row {
+        display:flex !important;
+        flex-wrap:nowrap !important;
+        align-items:center !important;
+        gap:5px !important;
+
+        width:100% !important;
+
+        overflow-x:auto !important;
+        overflow-y:hidden !important;
+
+        padding-bottom:3px;
+
+        -webkit-overflow-scrolling:touch;
+        scrollbar-width:thin;
+    }
+
+
+    .woody-mobile-range-row .btn {
+        flex:0 0 auto !important;
+        white-space:nowrap !important;
+
+        min-width:auto !important;
+        padding:7px 9px !important;
+        font-size:11px !important;
+    }
+
+
+    /*
+     * Date range gets its own clean row on mobile.
+     */
+    .woody-inline-date-range {
+        display:grid !important;
+
+        grid-template-columns:
+            minmax(0,1fr)
+            minmax(0,1fr)
+            auto
+            auto;
+
+        align-items:end !important;
+
+        width:100% !important;
+        margin:0 !important;
+        gap:5px !important;
+    }
+
+
+    .woody-inline-date-range label {
+        display:flex !important;
+        flex-direction:column !important;
+        align-items:stretch !important;
+
+        min-width:0 !important;
+
+        gap:2px !important;
+
+        font-size:10px !important;
+    }
+
+
+    .woody-inline-date-range
+    input[type="datetime-local"] {
+
+        width:100% !important;
+        min-width:0 !important;
+
+        box-sizing:border-box !important;
+
+        padding:6px 5px !important;
+        font-size:10px !important;
+    }
+
+
+    .woody-inline-date-range .btn {
+        min-width:auto !important;
+        padding:7px 7px !important;
+        font-size:10px !important;
+        white-space:nowrap !important;
+    }
+
+
+    /*
+     * Zoom / export controls:
+     * separate clean horizontal row.
+     */
+    .chart-toolbar-right {
+        display:flex !important;
+        flex-wrap:nowrap !important;
+        align-items:center !important;
+
+        width:100% !important;
+
+        gap:5px !important;
+
+        overflow-x:auto !important;
+        overflow-y:hidden !important;
+
+        padding-bottom:2px;
+
+        -webkit-overflow-scrolling:touch;
+    }
+
+
+    .chart-toolbar-right .btn {
+        flex:0 0 auto !important;
+        min-width:auto !important;
+
+        padding:7px 9px !important;
+        font-size:11px !important;
+
+        white-space:nowrap !important;
+    }
+
+
+    /*
+     * All / None below History graph.
+     */
+    .woody-parameter-controls {
+        margin-top:8px !important;
+        margin-bottom:6px !important;
+    }
+}
+
+
+/*
+ * Extra narrow phones:
+ * Date controls become two rows rather than squeezing.
+ */
+@media (max-width:440px) {
+
+    .woody-inline-date-range {
+        grid-template-columns:
+            minmax(0,1fr)
+            minmax(0,1fr);
+    }
+
+    .woody-inline-date-range .btn {
+        width:100%;
+    }
+}
+

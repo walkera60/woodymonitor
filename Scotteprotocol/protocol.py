@@ -17,21 +17,23 @@
 """
 
 from threading import Lock
-from logging import getLogger 
+from logging import getLogger
 import time
 import queue
 import threading
+from command_safety import WriteTicket, CommandNotSent, CommandOutcomeUnknown
 import serial
 from .enumerations import dataEnumerations
 from .transformations import dataTransformations
 logger = getLogger('pellMon')
 
 class Protocol(threading.Thread):
-    """Provides read/write functions for parameters/measurement data 
+    """Provides read/write functions for parameters/measurement data
     for a bio comfort pellet burner connected through rs232"""
-    
-    def __init__(self, device, version_string):   
+
+    def __init__(self, device, version_string):
         """Initialize the protocol and database according to given version"""
+        self.write_lock = Lock()
         self.dummyDevice=False
         self.checksum=True
         self.frame_term_crlf = False
@@ -42,7 +44,7 @@ class Protocol(threading.Thread):
         if device == None:
             self.dummyDevice=True
             self.dataBase = self.createDataBase('6.99')
-            return     
+            return
         # Open serial port
         s = serial.Serial()
         s.port     = device
@@ -50,26 +52,27 @@ class Protocol(threading.Thread):
         s.parity   = 'N'
         s.rtscts   = False
         s.xonxoff  = False
-        s.timeout  = 1        
+        s.timeout  = 1
+        s.write_timeout = 2
         try:
             s.open()
         except serial.SerialException as e:
             logger.info("Could not open serial port %s: %s\n" % (device, e))
             self.dummyDevice=True
             self.dataBase = self.createDataBase('6.99')
-            return 
+            return
         logger.info('serial port ok')
         self.ser = s
-            
+
         # message queue, used to send frame polling commands to pollThread
         self.q = queue.Queue(300)
         self.dataBase = self.createDataBase('4.99')
-        
+
         # Create and start poll_thread
         threading.Thread.__init__(self)
         self.setDaemon(True)
         self.start()
-   
+
         if version_string == 'auto':
             try:
                 version_string = self.getItem('version').lstrip()
@@ -114,9 +117,9 @@ class Protocol(threading.Thread):
         self.dataBase = self.createDataBase(version_string)
 
     def getDataBase(self):
-        return self.dataBase  
-                
-    def getItem(self, param, raw=False): 
+        return self.dataBase
+
+    def getItem(self, param, raw=False):
         if self.dummyDevice:
             return '1234'
         """Read data/parameter value"""
@@ -136,10 +139,10 @@ class Protocol(threading.Thread):
                     responseQueue = queue.Queue(3)
                     try:  # Send "read parameter value" message to pollThread
                         if writeTime>readTime or time.time()-writeTime < 4.0:
-                            self.q.put(("FORCE_GET", dataparam.frame,responseQueue))
+                            self.q.put(("FORCE_GET", dataparam.frame,responseQueue), timeout=1)
                         else:
-                            self.q.put(("GET", dataparam.frame,responseQueue))
-                        try:  # and wait for a response                 
+                            self.q.put(("GET", dataparam.frame,responseQueue), timeout=1)
+                        try:  # and wait for a response
                             ok=responseQueue.get(True, 5)
                         except:
                             ok=False
@@ -148,7 +151,7 @@ class Protocol(threading.Thread):
                         ok=False
                         logger.info('Getitem: MessageQueue full')
                 except:
-                    logger.info('Getitem: Create responsequeue failed') 
+                    logger.info('Getitem: Create responsequeue failed')
                     ok=False
             if (ok):
                 if dataparam.decimals == -1: # not a number, return as is
@@ -157,7 +160,7 @@ class Protocol(threading.Thread):
                     value = dataparam.frame.get(dataparam.index)
                     try:
                         return dataEnumerations[param][int(value)]
-                    except:                        
+                    except:
                         try:
                             formatStr="{:0."+str(dataparam.decimals)+"f}"
                             data = formatStr.format( float(value) / pow(10, dataparam.decimals)  )
@@ -171,10 +174,18 @@ class Protocol(threading.Thread):
                             raise IOError(0, "Getitem result is not a number")
             else:
                 raise IOError(0, "GetItem failed")
-        else: 
-            raise IOError(0, "A command can't be read") 
+        else:
+            raise IOError(0, "A command can't be read")
 
     def setItem(self, param, s, raw=False):
+        if not self.write_lock.acquire(timeout=1):
+            return CommandNotSent('Another controller write is in progress')
+        try:
+            return self._setItem(param, s, raw)
+        finally:
+            self.write_lock.release()
+
+    def _setItem(self, param, s, raw=False):
         try:
             if not raw:
                 s = dataTransformations[param].encode(s)
@@ -201,83 +212,71 @@ class Protocol(threading.Thread):
                 if value >= dataparam.min and value <= dataparam.max:
                     s=("{:0>4.0f}".format(value * pow(10, decimals)))
                     # Send "write parameter value" message to pollThread
-                    responseQueue = queue.Queue() 
-                    self.q.put(("PUT", dataparam.address + s, responseQueue))
-                    response = responseQueue.get()
+                    ticket = WriteTicket(seconds=10)
+                    try:
+                        self.q.put(("PUT", dataparam.address + s, ticket.responses, ticket), timeout=1)
+                    except queue.Full:
+                        return CommandNotSent('Controller queue is full; no command was sent')
+                    try:
+                        response = ticket.responses.get(timeout=max(0.001, ticket.deadline - time.monotonic()))
+                    except queue.Empty:
+                        return ticket.expired_result()
                     if response == self.addCheckSum('OK'):
                         logger.info('Parameter %s = %s'%(param,s))
-                        response = 'OK'                        
+                        response = 'OK'
                     return response
                 else:
                     return "Expected value "+str(dataparam.min)+".."+str(dataparam.max)
             except Exception as e:
                 return e
         else:
-            return 'Not a setting value'        
-            
+            return 'Not a setting value'
+
     def createDataBase(self, version_string):
         """return a dictionary of parameters supported on version_string"""
-        from .datamap import dataBaseMap 
+        from .datamap import dataBaseMap
         db={}
         for param_name in dataBaseMap:
             mappings = dataBaseMap[param_name]
-            for supported_versions in mappings: 
+            for supported_versions in mappings:
                 if version_string >= supported_versions[0] and version_string < supported_versions[1]:
                     db[param_name] = mappings[supported_versions]
-        return db   
+        return db
 
     def run(self):
-        """Run as thread. Waits on queue self.q for frame read / parameter write commands, responds in an 
+        """Run as thread. Waits on queue self.q for frame read / parameter write commands, responds in an
         other queue received with the command"""
         logger.debug('thred run')
-        while True:  
-            commandqueue = self.q.get() 
+        while True:
+            commandqueue = self.q.get()
             logger.debug('got command')
-            # Write parameter/command       
+            # Write parameter/command
             if commandqueue[0]=="PUT":
-                s=self.addCheckSum(commandqueue[1])
-
-                # Exact frame sent to the controller
-                wire_s = s
-
-                if self.frame_term_crlf:
-                    wire_s += '\r\n'
-
-                self.last_write_payload = wire_s
-                self.last_write_payload_hex = (
-                    wire_s.encode('latin-1').hex(' ').upper()
-                )
-
-                logger.debug('serial write'+wire_s)
-
-                self.ser.flushInput()
-                self.ser.write(
-                    wire_s.encode('latin-1')
-                )
-
-                logger.debug('serial written'+wire_s)
-                line=""
-                if not self.frame_term_crlf:
-                    try:
-                        if self.checksum:
-                            line=self.ser.read(3).decode('latin-1')
-                        else:
-                            line=self.ser.read(2).decode('latin-1')
-                        logger.debug('serial read'+line)
-                    except: 
-                        logger.exception('Serial read error')
-                    if line:
-                        self.last_write_response = line
-
-                        # Send back the response
-                        commandqueue[2].put(line)
-                    else:
-                        commandqueue[2].put("No answer")
-                        logger.info('No answer')
+                ticket = commandqueue[3]
+                if not ticket.begin():
+                    ticket.complete(CommandNotSent('Queued write expired; no command was sent'))
                 else:
-                    # These old versions don't answer at all, assume it went ok
-                    commandqueue[2].put("OK")
-            
+                    try:
+                        wire_s = self.addCheckSum(commandqueue[1])
+                        if self.frame_term_crlf:
+                            wire_s += '\r\n'
+                        self.last_write_payload = wire_s
+                        self.last_write_payload_hex = wire_s.encode('latin-1').hex(' ').upper()
+                        self.ser.flushInput()
+                        self.ser.write(wire_s.encode('latin-1'))
+                        if self.frame_term_crlf:
+                            response = CommandOutcomeUnknown('This controller does not acknowledge writes')
+                        else:
+                            response = self.ser.read(3 if self.checksum else 2).decode('latin-1')
+                            if response != self.addCheckSum('OK'):
+                                response = CommandOutcomeUnknown('No valid acknowledgement: ' + repr(response))
+                        self.last_write_response = str(response)
+                        ticket.complete(response)
+                    except Exception as exc:
+                        logger.exception('Controller write outcome unknown')
+                        self.last_write_response = str(exc)
+                        ticket.complete(CommandOutcomeUnknown(str(exc)))
+
             # Get frame command
             if commandqueue[0]=="GET" or commandqueue[0]=="FORCE_GET":
                 responsequeue = commandqueue[2]
@@ -292,24 +291,24 @@ class Protocol(threading.Thread):
                         logger.debug('serial write')
                         if self.frame_term_crlf:
                             sendFrame += '\r\n'
-                        self.ser.write(sendFrame.encode('latin-1'))   
-                        logger.debug('serial written')  
-                        line=self.ser.read(frame.getLength(self)).decode('latin-1') 
+                        self.ser.write(sendFrame.encode('latin-1'))
+                        logger.debug('serial written')
+                        line=self.ser.read(frame.getLength(self)).decode('latin-1')
                         logger.debug('serial read'+line)
                     except:
                         logger.exception('Serial read error')
                     result = False
-                    if line:    
-                        logger.debug('Got answer, parsing') 
+                    if line:
+                        logger.debug('Got answer, parsing')
                         result=commandqueue[1].parse(line, self)
                         if result:
                             try:
                                 responsequeue.put(result)
                             except:
-                                logger.debug('command response queue put 1 fail')    
+                                logger.debug('command response queue put 1 fail')
                     else:
                         logger.debug('Timeout')
-                    if not result:           
+                    if not result:
                         logger.debug('Retrying')
                         try:
                             self.ser.flushInput()
@@ -329,15 +328,15 @@ class Protocol(threading.Thread):
                                 responsequeue.put(result)
                             except:
                                 logger.debug('command response queue put 1 fail')
-                        else:   
+                        else:
                             try:
                                 logger.debug('Try to put False, answer was empty')
                                 responsequeue.put(False)
                             except:
                                 logger.debug('command response queue put 2 fail')
                             logger.info('Timeout again, give up and return fail')
-                else: 
-                    responsequeue.put(True) 
+                else:
+                    responsequeue.put(True)
 
     def addCheckSum(self, s):
         if not self.checksum:
@@ -353,24 +352,24 @@ class Protocol(threading.Thread):
     def checkCheckSum(self, s):
         x=0;
         if self.checksum:
-            for c in s: 
+            for c in s:
                 x=x^ord(c)
         return x
 
 class Frame:
-    """Handle parsing of response strings to the different frame formats, and 
+    """Handle parsing of response strings to the different frame formats, and
     provide thread safe get data function"""
-    
+
     def __init__(self, dd, frame):
         self.mutex=Lock()
-        self.dataDef=dd 
+        self.dataDef=dd
         self.pollFrame=frame
         self.readtime=0.0
         self.indexWriteTime = [0.0]*len(self.dataDef)
         self.frameLength=0
         for i in self.dataDef:
             self.frameLength += i
-    
+
     def getLength(self, protocol):
         if protocol.checksum:
             return self.frameLength+1
@@ -387,11 +386,11 @@ class Frame:
             return False
         logger.debug('Checksum OK')
         if s==protocol.addCheckSum('E1'):
-            logger.debug('Parse: response message = E1, data does not exist')    
+            logger.debug('Parse: response message = E1, data does not exist')
             return False
         if s==protocol.addCheckSum('E0'):
-            logger.debug('Parse: response message = E0, checksum fail')  
-            return False                        
+            logger.debug('Parse: response message = E0, checksum fail')
+            return False
         index=0
         if self.getLength(protocol) == len(s):
             logger.debug('Correct length')
@@ -408,10 +407,10 @@ class Frame:
         else:
             logger.debug("Parse: wrong length "+str(len(s))+', expected '+str(self.getLength(protocol)))
             return False
-        
+
     def get(self, index):
         with self.mutex:
             data=self.data[index]
         return data
-    
+
 

@@ -1,0 +1,34 @@
+
+.burner-modern-card {
+    position: relative;
+}
+
+.burner-cleaning-bottom {
+    position: absolute;
+    left: 16px;
+    bottom: 14px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.burner-cleaning-button {
+    padding: 7px 16px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.burner-cleaning-button:hover {
+    border-color: var(--muted);
+}
+
+#burnerCleaningStatus {
+    color: var(--muted);
+    font-size: 11px;
+}

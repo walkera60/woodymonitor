@@ -1,0 +1,28 @@
+
+@media (min-width:761px) {
+
+    .silo-forecast-footer {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 12px 28px !important;
+        width: 100% !important;
+        align-items: start;
+    }
+
+    .silo-forecast-footer > div {
+        width: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 4px !important;
+        align-items: flex-start !important;
+        text-align: left !important;
+        white-space: nowrap;
+        transform: none !important;
+    }
+
+    .silo-forecast-footer strong {
+        display: block;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+}

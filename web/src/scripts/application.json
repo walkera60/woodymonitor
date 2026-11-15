@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "parts": [
+    "application/00-core-dashboard.js",
+    "application/01-weather.js",
+    "application/02-timer.js",
+    "application/03-live-parameters.js",
+    "application/04-history.js",
+    "application/05-integrations.js",
+    "application/06-feeder-settings.js",
+    "application/07-consumption-controls.js",
+    "application/08-consumption-charts.js",
+    "application/09-consumption-overviews.js",
+    "application/10-activity-backup.js",
+    "application/11-navigation.js",
+    "application/12-silo.js",
+    "application/13-burner-control.js",
+    "application/14-controller-settings.js",
+    "application/15-startup.js"
+  ]
+}

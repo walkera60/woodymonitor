@@ -1,0 +1,46 @@
+
+
+/* Alarm + burner control in upper-right area */
+.burner-alarm-control-row {
+    display:flex !important;
+    align-items:center !important;
+    justify-content:flex-end !important;
+    gap:12px !important;
+}
+
+
+/* Smaller burner button */
+
+
+
+/* Smaller power symbol */
+
+
+
+
+
+
+/* Wrapper */
+
+
+
+/* START / STOP text */
+
+
+
+/* Mobile */
+@media (max-width:700px) {
+
+    .burner-alarm-control-row {
+        gap:8px !important;
+    }
+
+    
+
+    
+
+    
+
+    
+}
+

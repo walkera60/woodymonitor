@@ -1,0 +1,21 @@
+
+@media (max-width: 760px) {
+    .burner-modern-card {
+        display: flex;
+        flex-direction: column;
+        padding-bottom: 12px;
+    }
+
+    
+
+    .burner-modern-body {
+        order: 2;
+    }
+
+    .burner-cleaning-bottom {
+        position: static !important;
+        order: 3;
+        margin-top: 10px;
+        padding: 0 4px 4px 4px;
+    }
+}

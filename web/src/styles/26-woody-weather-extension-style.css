@@ -1,0 +1,42 @@
+
+
+.advanced-timer-cell {
+    position: relative;
+    overflow: hidden;
+}
+
+.advanced-timer-cell-label {
+    position: relative;
+    z-index: 2;
+}
+
+.weather-minute-overlay {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: rgba(74,163,113,.28);
+}
+
+.advanced-timer-cell.weather-extension-active {
+    border-color: #4a9f70 !important;
+    box-shadow:
+        inset 0 0 0 1px rgba(74,163,113,.24),
+        0 0 8px rgba(74,163,113,.08);
+}
+
+.advanced-timer-cell.weather-extension-active.off {
+    color: #a8d8b5;
+}
+
+.weather-curve-active td {
+    background:
+        rgba(250,204,21,.08) !important;
+}
+
+.weather-curve-active td:first-child {
+    color: #facc15;
+    font-weight: 700;
+}
+

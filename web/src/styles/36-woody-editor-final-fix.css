@@ -1,0 +1,141 @@
+
+
+/* ============================================================
+   SYSTEM SETTINGS
+   ============================================================ */
+
+.woody-burner-ui-system-group
+#burnerCardDesignSetting {
+
+    border-top:0 !important;
+}
+
+
+.woody-burner-ui-system-group
+#visualPositionEditorSetting {
+
+    display:flex !important;
+
+    align-items:center !important;
+    justify-content:space-between !important;
+
+    gap:16px !important;
+
+    width:100% !important;
+
+    padding:12px 0 !important;
+
+    border-top:
+        1px solid var(--border) !important;
+}
+
+
+/* ============================================================
+   ALARM
+   Vertically center triangle + Cleaning due
+   ============================================================ */
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* ============================================================
+   POSITION EDITOR
+   ============================================================ */
+
+body.woody-position-editing
+#burnerVisualBody
+.burner-plant-stage {
+
+    position:relative !important;
+
+    touch-action:none !important;
+
+    user-select:none !important;
+    -webkit-user-select:none !important;
+
+    outline:
+        2px dashed rgba(53,200,255,.85) !important;
+
+    outline-offset:3px !important;
+}
+
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-reading {
+
+    pointer-events:auto !important;
+
+    touch-action:none !important;
+
+    user-select:none !important;
+    -webkit-user-select:none !important;
+
+    cursor:grab !important;
+
+    outline:
+        1px dashed rgba(53,200,255,.95) !important;
+
+    outline-offset:2px !important;
+
+    border-radius:4px !important;
+
+    z-index:300 !important;
+}
+
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-reading.woody-position-active {
+
+    cursor:grabbing !important;
+
+    outline:
+        2px solid #35c8ff !important;
+
+    background:
+        rgba(0,120,180,.25) !important;
+
+    z-index:1000 !important;
+}
+
+
+/*
+ * Important for touch:
+ * nested wrapper must not steal the pointer.
+ */
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-boiler-readings,
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-silo-reading {
+
+    pointer-events:none !important;
+}
+
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-boiler-readings
+.plant-reading,
+
+body.woody-position-editing
+#burnerVisualBody
+.plant-silo-reading
+.plant-reading {
+
+    pointer-events:auto !important;
+}
+

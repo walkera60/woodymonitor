@@ -1,0 +1,122 @@
+
+
+.weather-curve-panel {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+}
+
+.weather-curve-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.weather-curve-summary {
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.weather-curve-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.weather-curve-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.weather-curve-table th,
+.weather-curve-table td {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+}
+
+.weather-curve-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.weather-curve-table th {
+    color: var(--muted);
+    font-size: 11px;
+    text-align: left;
+}
+
+
+/* Woody: grønne tidsfelter */
+.weather-curve-table input[id^="weatherCurveBefore"],
+.weather-curve-table input[id^="weatherCurveAfter"] {
+    background: #244336;
+    border-color: #426c55;
+    color: #e4f5e9;
+}
+
+.weather-curve-table input {
+    width: 76px;
+    padding: 7px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #202934;
+    color: var(--text);
+}
+
+.weather-curve-active {
+    background: rgba(46,213,115,.08);
+}
+
+.weather-curve-active td:first-child {
+    color: #2ed573;
+    font-weight: 750;
+}
+
+.weather-curve-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.weather-curve-note {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.weather-curve-schedule {
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.weather-curve-active .weather-curve-schedule {
+    color: #2ed573;
+}
+
+@media (max-width:760px) {
+
+    .weather-curve-table input {
+        width: 64px;
+    }
+
+    .weather-curve-table th,
+    .weather-curve-table td {
+        padding: 8px 6px;
+    }
+}
+
+
+/* Keep the standard input shape; distinguish the derived temperature. */
+.weather-curve-table input[readonly] {
+    color: var(--muted);
+    border-style: dashed;
+    cursor: default;
+}

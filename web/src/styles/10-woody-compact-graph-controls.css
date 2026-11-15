@@ -1,0 +1,107 @@
+
+
+/* ------------------------------------------------------------
+   Graph toolbar
+   ------------------------------------------------------------ */
+
+.chart-toolbar-left {
+    display:flex;
+    align-items:center;
+    gap:6px;
+    flex-wrap:wrap;
+}
+
+.woody-inline-date-range {
+    display:flex !important;
+    align-items:center;
+    gap:5px;
+    margin-left:4px;
+}
+
+.woody-inline-date-range label {
+    display:flex;
+    align-items:center;
+    gap:4px;
+    margin:0;
+    font-size:11px;
+    color:var(--muted);
+    white-space:nowrap;
+}
+
+.woody-inline-date-range input[type="datetime-local"] {
+    width:145px;
+    min-width:0;
+    padding:6px 7px;
+    font-size:11px;
+}
+
+.woody-inline-date-range .btn {
+    padding:6px 8px;
+    font-size:11px;
+}
+
+.woody-parameter-controls {
+    margin-top:10px !important;
+    margin-bottom:8px;
+}
+
+
+/* ------------------------------------------------------------
+   Burner trends
+   ------------------------------------------------------------ */
+
+.burner-trend {
+    display:inline-block;
+    min-width:15px;
+    margin-left:5px;
+    font-size:15px;
+    font-weight:800;
+    line-height:1;
+    vertical-align:1px;
+}
+
+.burner-trend-up {
+    color:#34d399;
+}
+
+.burner-trend-down {
+    color:#f87171;
+}
+
+.burner-trend-stable {
+    color:var(--muted);
+}
+
+
+/* ------------------------------------------------------------
+   Mobile
+   ------------------------------------------------------------ */
+
+@media (max-width:700px) {
+
+    .chart-toolbar-left {
+        width:100%;
+        gap:5px;
+    }
+
+    .woody-inline-date-range {
+        width:100%;
+        margin-left:0;
+        margin-top:2px;
+        gap:4px;
+    }
+
+    .woody-inline-date-range label {
+        flex:1 1 120px;
+    }
+
+    .woody-inline-date-range input[type="datetime-local"] {
+        width:100%;
+        max-width:none;
+    }
+
+    .woody-inline-date-range .btn {
+        flex:0 0 auto;
+    }
+}
+

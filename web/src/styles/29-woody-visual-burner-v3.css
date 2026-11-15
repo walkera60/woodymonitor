@@ -1,0 +1,383 @@
+
+
+/* ============================================================
+   WOODY VISUAL BURNER V3
+   ============================================================ */
+
+
+/* ------------------------------------------------------------
+   1. HEADER / CONTROLS MUST ALWAYS BE ABOVE THE IMAGE
+   ------------------------------------------------------------ */
+
+.burner-modern-card {
+    display:flex !important;
+    flex-direction:column !important;
+}
+
+
+
+.burner-cleaning-bottom {
+    order:4 !important;
+}
+
+#burnerClassicBody {
+    order:2 !important;
+}
+
+#burnerVisualBody {
+    order:2 !important;
+}
+
+
+/*
+ * Never allow the header controls to be positioned underneath
+ * the plant image.
+ */
+
+
+
+
+
+
+
+/* Alarm stays in the top control area */
+
+
+
+/* ------------------------------------------------------------
+   2. VISUAL IMAGE
+   ------------------------------------------------------------ */
+
+#burnerVisualBody {
+    position:relative !important;
+
+    clear:both !important;
+
+    width:100% !important;
+
+    margin-top:0 !important;
+}
+
+.burner-plant-stage {
+    position:relative !important;
+
+    display:block !important;
+
+    width:100% !important;
+
+    margin:0 auto !important;
+
+    overflow:visible !important;
+}
+
+.burner-plant-image {
+    display:block !important;
+
+    width:100% !important;
+    height:auto !important;
+
+    margin:0 !important;
+}
+
+
+/* ------------------------------------------------------------
+   3. COMMON DATA STYLE
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-reading {
+    position:absolute !important;
+
+    z-index:10 !important;
+
+    color:#fff !important;
+
+    font-weight:800 !important;
+    line-height:1.05 !important;
+
+    white-space:nowrap !important;
+
+    text-align:center !important;
+
+    pointer-events:none !important;
+
+    text-shadow:
+        0 1px 2px #000,
+        0 0 3px #000,
+        0 0 6px #000 !important;
+}
+
+#burnerVisualBody .plant-reading small {
+    font-size:.60em !important;
+    font-weight:800 !important;
+}
+
+
+/* ------------------------------------------------------------
+   4. REMOVE TEMPERATURE ABOVE RADIATOR
+
+   visualOutdoorTemp is reused below as Outdoor temperature.
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-radiator {
+    display:block !important;
+
+    left:auto !important;
+    right:2.2% !important;
+
+    top:5.0% !important;
+
+    transform:none !important;
+
+    text-align:right !important;
+
+    font-size:clamp(11px,1.25vw,18px) !important;
+}
+
+
+/* Add Outdoor in front of ONLY this measurement */
+#burnerVisualBody .plant-radiator::before {
+    content:"Outdoor ";
+
+    font-size:.78em;
+    font-weight:700;
+
+    color:#fff;
+}
+
+
+/* ------------------------------------------------------------
+   5. HOT WATER
+   Middle of coil with darker shadow/background
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-hotwater {
+    left:8.2% !important;
+    top:62.5% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    color:#fff !important;
+
+    padding:4px 6px !important;
+
+    border-radius:7px !important;
+
+    background:rgba(0,0,0,.38) !important;
+
+    box-shadow:
+        0 2px 8px rgba(0,0,0,.35) !important;
+
+    text-shadow:
+        0 1px 2px #000,
+        0 0 4px #000 !important;
+}
+
+
+/* ------------------------------------------------------------
+   6. FLOW
+   Directly above pump
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-flow {
+    left:34.2% !important;
+    top:43.0% !important;
+
+    transform:translate(-50%,-100%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ------------------------------------------------------------
+   7. RETURN
+   Move right towards purple section
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-return {
+    left:38.0% !important;
+    top:84.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ------------------------------------------------------------
+   8. BOILER
+   All three values centered on red front
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-boiler-temp {
+    left:51.0% !important;
+    top:52.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+#burnerVisualBody .plant-power {
+    left:51.0% !important;
+    top:61.5% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+#burnerVisualBody .plant-power-kw {
+    left:51.0% !important;
+    top:71.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ------------------------------------------------------------
+   9. FLUE TEMP
+   Just to the right of chimney pipe
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-flue {
+    left:56.0% !important;
+    top:24.0% !important;
+
+    transform:none !important;
+
+    text-align:left !important;
+}
+
+
+/* ------------------------------------------------------------
+   10. CHUTE + LIGHT
+   Centered on red burner side
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-chute {
+    left:65.3% !important;
+    top:59.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+#burnerVisualBody .plant-light {
+    left:65.3% !important;
+    top:69.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ------------------------------------------------------------
+   11. SILO
+   ------------------------------------------------------------ */
+
+#burnerVisualBody .plant-silo-kg {
+    left:86.8% !important;
+    top:48.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+#burnerVisualBody .plant-silo-percent {
+    left:86.8% !important;
+    top:57.0% !important;
+
+    transform:translate(-50%,-50%) !important;
+
+    text-align:center !important;
+}
+
+
+/* ============================================================
+   MOBILE
+   ============================================================ */
+
+@media (max-width:700px) {
+
+    /*
+     * Critical:
+     * controls remain BEFORE/ABOVE the plant.
+     */
+    .burner-modern-card {
+        display:flex !important;
+        flex-direction:column !important;
+    }
+
+    
+
+    #burnerVisualBody {
+        order:2 !important;
+
+        clear:both !important;
+
+        width:calc(100% + 16px) !important;
+
+        margin-left:-8px !important;
+        margin-right:-8px !important;
+        margin-top:0 !important;
+    }
+
+    .burner-cleaning-bottom {
+        order:4 !important;
+    }
+
+
+    /*
+     * Controls can wrap onto several rows,
+     * but cannot move below the image.
+     */
+    
+
+    
+
+    
+
+    
+
+
+    /*
+     * Same coordinate system as desktop.
+     * ONLY typography scales.
+     */
+    #burnerVisualBody .plant-reading {
+        font-size:clamp(8px,2.8vw,13px) !important;
+    }
+
+    #burnerVisualBody .plant-radiator {
+        font-size:clamp(8px,2.8vw,13px) !important;
+    }
+
+    #burnerVisualBody .plant-hotwater {
+        padding:2px 3px !important;
+        border-radius:4px !important;
+    }
+
+}
+
+
+/* Narrow mobile */
+@media (max-width:420px) {
+
+    #burnerVisualBody {
+        width:calc(100% + 20px) !important;
+
+        margin-left:-10px !important;
+        margin-right:-10px !important;
+    }
+
+    #burnerVisualBody .plant-reading {
+        font-size:clamp(7px,2.75vw,12px) !important;
+    }
+
+}
+

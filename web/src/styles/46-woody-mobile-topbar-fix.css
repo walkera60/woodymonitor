@@ -1,0 +1,35 @@
+
+@media (max-width: 700px) {
+
+    .topbar {
+        min-height: 0 !important;
+        height: auto !important;
+        padding: 6px 10px !important;
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+    }
+
+    .logo {
+        order: 2;
+        flex-shrink: 0;
+    }
+
+    .mobile-menu-button {
+        order: 1;
+        margin: 0 8px 0 0 !important;
+        padding: 3px 6px !important;
+        font-size: 22px !important;
+        line-height: 1 !important;
+        flex-shrink: 0;
+    }
+
+    .connection {
+        order: 3;
+        margin-left: auto !important;
+    }
+
+    .top-nav {
+        order: 4;
+    }
+}

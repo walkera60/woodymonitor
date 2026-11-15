@@ -1,0 +1,14 @@
+
+.burner-metric-value.chute {
+    color: #ff9f43;
+}
+
+.burner-metric-value.light {
+    color: #ffd43b;
+}
+
+/* Burner illustration follows the full five-row metric height */
+.burner-visual {
+    height: 290px !important;
+    min-height: 290px !important;
+}

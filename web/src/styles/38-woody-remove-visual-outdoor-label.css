@@ -1,0 +1,6 @@
+
+/* Visual Burner Card: show only the outdoor temperature value */
+#burnerVisualBody .plant-radiator::before {
+    content: none !important;
+    display: none !important;
+}

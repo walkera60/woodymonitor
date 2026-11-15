@@ -1,0 +1,28 @@
+
+.weather-temperature-range {
+    white-space: nowrap;
+}
+
+.weather-range-lower,
+.weather-range-upper {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.weather-range-separator {
+    color: var(--muted);
+    margin: 0 6px;
+}
+
+.weather-range-input {
+    width: 74px;
+    margin: 0;
+}
+
+/*
+ * The editable value is shown after the calculated range.
+ * This keeps every threshold manually adjustable while making
+ * the actual continuous operating interval visible.
+ */

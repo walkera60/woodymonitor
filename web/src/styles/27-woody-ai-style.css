@@ -1,0 +1,9 @@
+
+#woody-ai-panel .woody-ai-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin-top:16px}
+#woody-ai-panel .woody-ai-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);min-width:0}
+#woody-ai-panel input:not([type=checkbox]),#woody-ai-panel select,#woody-ai-panel textarea{box-sizing:border-box;width:100%;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card,#202934);color:var(--text,#fff);font:inherit}
+#woody-ai-panel textarea{min-height:170px;resize:vertical;line-height:1.45}
+#woody-ai-panel .woody-ai-context-field{grid-column:1/-1}
+#woody-ai-panel input[type=checkbox]{align-self:flex-start;width:20px;height:20px}
+#woody-ai-panel .woody-ai-actions{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+#woody-ai-panel .woody-ai-report{white-space:pre-wrap;overflow-wrap:anywhere;max-height:650px;overflow:auto;padding:16px;border:1px solid var(--border);border-radius:8px;font:inherit;line-height:1.6}

@@ -1,0 +1,34 @@
+
+@media (min-width:761px) {
+    .silo-forecast-footer > div:last-child {
+        justify-self: start;
+        transform: translateX(-18px);
+        white-space: nowrap;
+    }
+}
+
+/* ============================================================
+   BURNER HEADER STATUS
+   Status + control mode left, alarm right
+   ============================================================ */
+
+
+
+
+
+
+
+
+
+/* Alarm is positioned independently at the far right
+   without making the status line full width. */
+
+
+
+
+.burner-header-right {
+    display: none;
+}
+
+
+

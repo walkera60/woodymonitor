@@ -19,6 +19,7 @@ APP_VERSION = "1.2"
 
 from fastapi import FastAPI, Query, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
+from maintenance_status import get_backup_status
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 import uvicorn
@@ -26,6 +27,7 @@ import uvicorn
 from Scotteprotocol.protocol import Protocol
 from database import Database
 import json
+import hashlib
 import csv
 import io
 import paho.mqtt.client as mqtt
@@ -36,6 +38,17 @@ import tempfile
 import zipfile
 import shutil
 import subprocess
+import copy
+import math
+from timer_plans import normalize_plans, change_plan, edit_plan, atomic_json
+from command_safety import BurnerCommandGuard, CommandNotSent, CommandOutcomeUnknown
+from weather_curve_memory import load_selection, save_selection
+from home_assistant_client import HomeAssistantClient
+from heating_control import (
+    time_weighted_temperature,
+    HEAT_DEFAULTS, HeatingRuntime, base_decision, validate_timer_config,
+    fresh_snapshot, finite_temperature, heat_signal, schedule_window, utc_stamp, next_transition,
+)
 
 
 
@@ -171,235 +184,145 @@ def save_home_assistant_settings():
     )
 
 
-def get_home_assistant_temperature():
+# Shared by history collection, dashboards and active heat control.
+# Temperature changes slowly; heat demand retains the existing 5-second limit.
+home_assistant_client = HomeAssistantClient(timeout=5)
 
+
+def get_home_assistant_temperature(force=False):
     with home_assistant_lock:
-
-        url = home_assistant_settings[
-            "url"
-        ]
-
-        token = home_assistant_settings[
-            "token"
-        ]
-
-        entity = home_assistant_settings[
-            "indoor_temperature_entity"
-        ]
-
-    if not url or not token or not entity:
-
-        return {
-            "configured": False,
-            "connected": False,
-            "entity": entity or None,
-            "temperature": None,
-            "unit": None,
-            "error": None
-        }
-
-    request_url = (
-        url.rstrip("/")
-        + "/api/states/"
-        + entity
-    )
-
-    request = urllib.request.Request(
-        request_url,
-        headers={
-            "Authorization":
-                "Bearer " + token,
-            "Content-Type":
-                "application/json"
-        }
-    )
-
-    try:
-
-        with urllib.request.urlopen(
-            request,
-            timeout=5
-        ) as response:
-
-            payload = json.loads(
-                response.read().decode(
-                    "utf-8"
-                )
-            )
-
-        raw_state = payload.get(
-            "state"
-        )
-
-        temperature = float(
-            raw_state
-        )
-
-        attributes = payload.get(
-            "attributes",
-            {}
-        )
-
-        return {
-            "configured": True,
-            "connected": True,
-            "entity": entity,
-            "temperature": temperature,
-            "unit": attributes.get(
-                "unit_of_measurement",
-                "°C"
-            ),
-            "friendly_name": attributes.get(
-                "friendly_name",
-                entity
-            ),
-            "error": None
-        }
-
-    except urllib.error.HTTPError as error:
-
-        if error.code == 401:
-            message = "Authentication failed"
-        elif error.code == 404:
-            message = "Entity not found"
-        else:
-            message = (
-                "Home Assistant HTTP "
-                + str(error.code)
-            )
-
-        return {
-            "configured": True,
-            "connected": False,
-            "entity": entity,
-            "temperature": None,
-            "unit": None,
-            "error": message
-        }
-
-    except Exception as error:
-
-        return {
-            "configured": True,
-            "connected": False,
-            "entity": entity,
-            "temperature": None,
-            "unit": None,
-            "error": str(error)
-        }
-
+        entity = home_assistant_settings["indoor_temperature_entity"]
+    status = get_home_assistant_entity_state(entity, max_age=60, force=force)
+    result = {
+        "configured": status["configured"],
+        "connected": False,
+        "entity": status["entity"],
+        "temperature": None,
+        "unit": None,
+        "error": status["error"],
+    }
+    if status["connected"]:
+        try:
+            temperature = float(status["state"])
+            if not math.isfinite(temperature):
+                raise ValueError("Invalid Home Assistant temperature")
+            attributes = status["attributes"]
+            result.update(connected=True, temperature=temperature,
+                          unit=attributes.get("unit_of_measurement", "?C"),
+                          friendly_name=attributes.get("friendly_name", entity))
+        except (TypeError, ValueError) as error:
+            result["error"] = str(error)
+    return result
 
 
 # ============================================================
 # HOME ASSISTANT - HEAT DEMAND
 # ============================================================
 
-def get_home_assistant_entity_state(entity):
-    """
-    Read one Home Assistant entity through the configured REST API.
-
-    This intentionally uses the existing Woody Monitor HA URL/token.
-    """
-
+def get_home_assistant_entity_state(entity, max_age=None, force=False):
     with home_assistant_lock:
+        url = home_assistant_settings["url"]
+        token = home_assistant_settings["token"]
+        call_entity = home_assistant_settings.get(
+            "call_for_heat_entity", "binary_sensor.call_for_heat")
+    # Use the shorter lifetime if the same entity is requested as both a
+    # temperature and a heat signal. Never extend the age of cached checked_at.
+    if entity == call_entity:
+        max_age = 5
+    elif max_age is None:
+        max_age = 60
+    return home_assistant_client.read(url, token, entity, max_age=max_age, force=force)
 
-        url = home_assistant_settings[
-            "url"
-        ]
 
-        token = home_assistant_settings[
-            "token"
-        ]
+HEAT_SIGNAL_HEALTH_FILE = BASE_DIR / "data" / "ha_heat_signal_health.json"
+_heat_signal_health_lock = threading.Lock()
+_heat_signal_health_loaded = False
+_heat_signal_health = {"down_since": None, "warned": False}
+HEAT_SIGNAL_WARNING_SECONDS = 300
 
-    entity = str(
-        entity or ""
-    ).strip()
 
-    if not url or not token or not entity:
+def update_heat_signal_health(configured, connected, now=None):
+    """Persist long Home Assistant Heat Call outages as activity events."""
+    global _heat_signal_health_loaded
+    if not configured:
+        return
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    with _heat_signal_health_lock:
+        if not _heat_signal_health_loaded:
+            try:
+                stored = json.loads(HEAT_SIGNAL_HEALTH_FILE.read_text())
+                down_since = stored.get("down_since")
+                if down_since:
+                    utc_stamp(down_since)
+                _heat_signal_health.update(down_since=down_since, warned=bool(stored.get("warned")))
+            except FileNotFoundError:
+                pass
+            except Exception:
+                logger.exception("Could not load Heat Call outage state")
+            _heat_signal_health_loaded = True
 
-        return {
-            "configured": False,
-            "connected": False,
-            "entity": entity or None,
-            "state": None,
-            "attributes": {},
-            "error": None
-        }
+        down_since = _heat_signal_health.get("down_since")
+        warned = bool(_heat_signal_health.get("warned"))
+        changed = False
+        if not connected:
+            if down_since is None:
+                down_since = now.isoformat()
+                _heat_signal_health["down_since"] = down_since
+                _heat_signal_health["warned"] = False
+                changed = True
+            elapsed = max(0.0, (now - utc_stamp(down_since)).total_seconds())
+            if elapsed >= HEAT_SIGNAL_WARNING_SECONDS and not warned:
+                try:
+                    db.add_activity(
+                        "NETWORK", "Heat Call connection unavailable",
+                        "Home Assistant Heat Call has been unavailable for at least 5 minutes",
+                        response="OUTAGE"
+                    )
+                    logger.warning("Home Assistant Heat Call unavailable for %.0f seconds", elapsed)
+                    _heat_signal_health["warned"] = True
+                    changed = True
+                except Exception:
+                    logger.exception("Could not record Heat Call outage activity")
+        elif down_since is not None:
+            elapsed = max(0.0, (now - utc_stamp(down_since)).total_seconds())
+            recovery_logged = not warned
+            if warned:
+                try:
+                    db.add_activity(
+                        "NETWORK", "Heat Call connection restored",
+                        "Home Assistant Heat Call recovered after %.1f minutes" % (elapsed / 60.0),
+                        response="RESTORED"
+                    )
+                    recovery_logged = True
+                except Exception:
+                    logger.exception("Could not record Heat Call recovery activity")
+                    recovery_logged = False
+            if recovery_logged:
+                _heat_signal_health["down_since"] = None
+                _heat_signal_health["warned"] = False
+                changed = True
 
-    request_url = (
-        url.rstrip("/")
-        + "/api/states/"
-        + entity
-    )
-
-    request = urllib.request.Request(
-        request_url,
-        headers={
-            "Authorization":
-                "Bearer " + token,
-            "Content-Type":
-                "application/json"
-        }
-    )
-
-    try:
-
-        with urllib.request.urlopen(
-            request,
-            timeout=5
-        ) as response:
-
-            payload = json.loads(
-                response.read().decode(
-                    "utf-8"
-                )
-            )
-
-        return {
-            "configured": True,
-            "connected": True,
-            "entity": entity,
-            "state": payload.get("state"),
-            "attributes": payload.get(
-                "attributes",
-                {}
-            ),
-            "error": None
-        }
-
-    except urllib.error.HTTPError as error:
-
-        if error.code == 401:
-            message = "Authentication failed"
-
-        elif error.code == 404:
-            message = "Entity not found"
-
-        else:
-            message = (
-                "Home Assistant HTTP "
-                + str(error.code)
-            )
-
-        return {
-            "configured": True,
-            "connected": False,
-            "entity": entity,
-            "state": None,
-            "attributes": {},
-            "error": message
-        }
-
-    except Exception as error:
-
-        return {
-            "configured": True,
-            "connected": False,
-            "entity": entity,
-            "state": None,
-            "attributes": {},
-            "error": str(error)
-        }
+        if changed:
+            HEAT_SIGNAL_HEALTH_FILE.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=HEAT_SIGNAL_HEALTH_FILE.parent,
+                    prefix=".ha_heat_health.", delete=False
+                ) as handle:
+                    json.dump(_heat_signal_health, handle, sort_keys=True)
+                    handle.flush(); os.fsync(handle.fileno()); temp_path = handle.name
+                os.replace(temp_path, HEAT_SIGNAL_HEALTH_FILE)
+                dir_fd = os.open(str(HEAT_SIGNAL_HEALTH_FILE.parent), os.O_DIRECTORY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                logger.exception("Could not persist Heat Call outage state")
+                if temp_path:
+                    try: os.unlink(temp_path)
+                    except OSError: pass
 
 
 def get_home_assistant_heat_demand():
@@ -428,31 +351,9 @@ def get_home_assistant_heat_demand():
         )
     )
 
-    active = None
-
-    if call_status.get("connected"):
-
-        raw_state = str(
-            call_status.get("state") or ""
-        ).strip().lower()
-
-        if raw_state in (
-            "on",
-            "true",
-            "1",
-            "yes",
-            "heating"
-        ):
-            active = True
-
-        elif raw_state in (
-            "off",
-            "false",
-            "0",
-            "no",
-            "idle"
-        ):
-            active = False
+    signal = heat_signal(call_status, datetime.now(timezone.utc))
+    update_heat_signal_health(signal.get("configured"), signal.get("connected"))
+    active = signal["active"]
 
     temperature = None
 
@@ -473,9 +374,7 @@ def get_home_assistant_heat_demand():
                 "none"
             ):
 
-                temperature = float(
-                    raw_temperature
-                )
+                temperature = finite_temperature(raw_temperature, -40, 80)
 
         except (TypeError, ValueError):
             temperature = None
@@ -503,9 +402,7 @@ def get_home_assistant_heat_demand():
             ),
 
         "connected":
-            bool(
-                call_status.get("connected")
-            ),
+            bool(signal["connected"]),
 
         "active":
             active,
@@ -2399,7 +2296,7 @@ ADVANCED_TIMER_FILE = str(
 )
 
 
-advanced_timer_lock = threading.Lock()
+advanced_timer_lock = threading.RLock()
 
 ADVANCED_TIMER_DAYS = [
     "monday",
@@ -2415,7 +2312,7 @@ ADVANCED_TIMER_DAYS = [
 def default_advanced_timer_schedule():
 
     return {
-        day: [True] * 24
+        day: [False] * 24
         for day in ADVANCED_TIMER_DAYS
     }
 
@@ -2426,6 +2323,11 @@ advanced_timer_settings = {
     "schedule": default_advanced_timer_schedule(),
     "last_slot": None,
     "last_action": None,
+    "heat_indicator_enabled": True,
+    "heat_demand_minutes": 30,
+    "auto_timer_enabled": False,
+    "auto_timer_mode": "live",
+    **HEAT_DEFAULTS,
 }
 
 
@@ -2453,99 +2355,52 @@ def validate_advanced_timer_schedule(schedule):
     return True
 
 
+timer_configuration_error = None
+
+
 def load_advanced_timer_settings():
-
+    global timer_configuration_error
     try:
-
         path = Path(ADVANCED_TIMER_FILE)
-
         if not path.exists():
             return
+        validated = validate_timer_config(json.loads(path.read_text()))
+        with advanced_timer_lock:
+            advanced_timer_settings.update(validated)
+        timer_configuration_error = None
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # Never enable a default/all-day plan from a partly valid file.
+        with advanced_timer_lock:
+            advanced_timer_settings.update(
+                enabled=False, test_mode=True, auto_timer_enabled=False,
+                schedule=default_advanced_timer_schedule(),
+            )
+        timer_configuration_error = str(exc)
+        logger.error("Automatic heating blocked: invalid timer configuration: %s", exc)
 
-        with path.open("r") as f:
-            data = json.load(f)
 
-        schedule = data.get("schedule")
-
-        if validate_advanced_timer_schedule(schedule):
-            advanced_timer_settings["schedule"] = schedule
-
-        advanced_timer_settings["enabled"] = bool(
-            data.get("enabled", False)
-        )
-
-        advanced_timer_settings["test_mode"] = bool(
-            data.get("test_mode", True)
-        )
-
-        advanced_timer_settings["last_slot"] = data.get(
-            "last_slot"
-        )
-
-        advanced_timer_settings["last_action"] = data.get(
-            "last_action"
-        )
-
-        logger.info(
-            "Loaded advanced timer: enabled=%s",
-            advanced_timer_settings["enabled"]
-        )
-
-    except Exception:
-
-        logger.exception(
-            "Could not load advanced timer settings"
-        )
+def commit_advanced_timer_settings(candidate):
+    validated = validate_timer_config(candidate)
+    atomic_json(ADVANCED_TIMER_FILE, validated)
+    advanced_timer_settings.clear()
+    advanced_timer_settings.update(validated)
 
 
 def save_advanced_timer_settings():
-
-    path = Path(ADVANCED_TIMER_FILE)
-
-    path.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    temporary = path.with_suffix(".tmp")
-
-    with temporary.open("w") as f:
-
-        json.dump(
-            advanced_timer_settings,
-            f,
-            indent=2
-        )
-
-    temporary.replace(path)
+    commit_advanced_timer_settings(advanced_timer_settings)
 
 
 def get_advanced_timer_settings():
-
     with advanced_timer_lock:
-
-        return {
-            "enabled":
-                advanced_timer_settings["enabled"],
-
-            "test_mode":
-                advanced_timer_settings["test_mode"],
-
-            "schedule": {
-                day: list(
-                    advanced_timer_settings[
-                        "schedule"
-                    ][day]
-                )
-                for day in ADVANCED_TIMER_DAYS
-            },
-
-            "last_slot":
-                advanced_timer_settings["last_slot"],
-
-            "last_action":
-                advanced_timer_settings["last_action"],
-        }
+        result = validate_timer_config(advanced_timer_settings)
+        result.setdefault("last_slot", None)
+        result.setdefault("last_action", None)
+        result["configuration_error"] = timer_configuration_error
+        selected = next((p for p in result["plans"] if p["id"] == result["selected_plan_id"]), None)
+        result["active_plan_name"] = (
+            "Heat Call Auto" if result["auto_timer_enabled"] else selected["name"] if selected else "Ingen valgt tidsplan"
+        )
+        return result
 
 
 # ============================================================
@@ -3319,7 +3174,8 @@ def get_system_info():
         "sd_free": _format_bytes(disk_free),
         "sd_used_percent": round(disk_percent, 1),
         "storage_warning": storage_warning,
-        "storage_warning_threshold": SD_STORAGE_WARNING_PERCENT
+        "storage_warning_threshold": SD_STORAGE_WARNING_PERCENT,
+        "backup": get_backup_status(BASE_DIR)
     }
 
 
@@ -3894,7 +3750,7 @@ def mqtt_on_message(client, userdata, message):
 
     try:
 
-        response = burner.setItem(
+        response = send_controller_write(
             parameter,
             value
         )
@@ -5192,7 +5048,7 @@ def feeder_retention_loop():
             )
 
             history_cutoff = (
-                now - timedelta(days=7)
+                now - timedelta(days=90)
             ).isoformat()
 
             history_deleted = db.cleanup_measurement_history(
@@ -5200,7 +5056,7 @@ def feeder_retention_loop():
             )
 
             logger.info(
-                "7-day raw history cleanup: %d rows deleted",
+                "90-day raw history cleanup: %d rows deleted",
                 history_deleted
             )
 
@@ -5230,13 +5086,13 @@ def history_loop():
                     live_data["values"]
                 )
 
-            if connected and values:
+            if values or not connected:
 
-                history_values = {
+                history_values = ({
                     parameter: value
                     for parameter, value in values.items()
                     if parameter in HISTORY_PARAMETERS
-                }
+                } if connected else {})
 
                 # Indoor temperature is supplied by the optional
                 # Home Assistant integration rather than the burner.
@@ -6866,6 +6722,258 @@ async def test_mqtt_settings_api(
     }
 
 
+
+# Read-only heat demand overlay for the weekly timer.
+timer_heat_overlay_cache = None
+timer_heat_overlay_lock = threading.Lock()
+
+
+def build_timer_heat_overlay(rows, start_utc, end_utc, zone):
+    cells = {
+        day: [
+            {"available_seconds": 0.0, "demand_seconds": 0.0}
+            for _ in range(24)
+        ]
+        for day in ADVANCED_TIMER_DAYS
+    }
+    samples = []
+    for row in rows:
+        try:
+            stamp = datetime.fromisoformat(str(row["timestamp"]).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            value = float(row["value"])
+            if value not in (0.0, 1.0):
+                continue
+            samples.append((stamp.astimezone(timezone.utc), value == 1.0))
+        except (KeyError, TypeError, ValueError):
+            continue
+    samples.sort(key=lambda sample: sample[0])
+    for index, (stamp, active) in enumerate(samples):
+        following = samples[index + 1][0] if index + 1 < len(samples) else end_utc
+        cursor = max(stamp, start_utc)
+        end = min(following, stamp + timedelta(seconds=120), end_utc)
+        while cursor < end:
+            local = cursor.astimezone(zone)
+            remaining = 3600 - (local.minute * 60 + local.second + local.microsecond / 1000000)
+            boundary = min(end, cursor + timedelta(seconds=remaining))
+            seconds = (boundary - cursor).total_seconds()
+            cell = cells[ADVANCED_TIMER_DAYS[local.weekday()]][local.hour]
+            cell["available_seconds"] += seconds
+            if active:
+                cell["demand_seconds"] += seconds
+            cursor = boundary
+    for day in cells:
+        for cell in cells[day]:
+            available = cell["available_seconds"]
+            cell["demand_percent"] = (
+                round(100 * cell["demand_seconds"] / available, 1)
+                if available else None
+            )
+            cell["available_seconds"] = round(available, 1)
+            cell["demand_seconds"] = round(cell["demand_seconds"], 1)
+    return cells
+
+
+@app.get("/api/v1/advanced-timer/heat-demand")
+def get_timer_heat_overlay_api():
+    global timer_heat_overlay_cache
+    now_utc = datetime.now(timezone.utc)
+    zone = get_timezone()
+    zone_name = get_timezone_name()
+    with timer_heat_overlay_lock:
+        cached = timer_heat_overlay_cache
+        if (
+            cached is None
+            or cached["timezone"] != zone_name
+            or (now_utc - cached["generated"]).total_seconds() >= 60
+        ):
+            start = now_utc - timedelta(days=7)
+            rows = db.get_history(
+                ["call_for_heat"],
+                (start - timedelta(seconds=120)).isoformat(),
+                now_utc.isoformat()
+            )
+            cached = {
+                "generated": now_utc,
+                "timezone": zone_name,
+                "start": start.isoformat(),
+                "cells": build_timer_heat_overlay(rows, start, now_utc, zone)
+            }
+            timer_heat_overlay_cache = cached
+    current = get_home_assistant_heat_demand()
+    local = now_utc.astimezone(zone)
+    return {
+        "timezone": zone_name,
+        "start": cached["start"],
+        "end": cached["generated"].isoformat(),
+        "cells": cached["cells"],
+        "current": {
+            "day": ADVANCED_TIMER_DAYS[local.weekday()],
+            "hour": local.hour,
+            "connected": current.get("connected", False),
+            "active": current.get("active"),
+            "calling_count": current.get("calling_count")
+        }
+    }
+
+
+
+# Auto timer uses the same command path and safeguards as Advanced Timer.
+auto_timer_history_lock = threading.Lock()
+auto_timer_history_checked = None
+auto_timer_history_summary = None
+
+
+def timer_auto_signature(settings):
+    automatic = bool(settings.get("auto_timer_enabled"))
+    mode = settings.get("auto_timer_mode", "live") if automatic else "manual"
+    return (
+        bool(settings.get("enabled")),
+        settings.get("test_mode", True) is not False,
+        automatic,
+        mode,
+        int(settings.get("heat_demand_minutes", 30)) if mode == "history" else None,
+    )
+
+
+def get_auto_timer_call(force=False):
+    with home_assistant_lock:
+        entity = home_assistant_settings.get("call_for_heat_entity", "binary_sensor.call_for_heat")
+    # All readers now share the same cache; a second cache here would extend
+    # the heat signal's effective lifetime beyond five seconds.
+    status = get_home_assistant_entity_state(entity, force=force)
+    return heat_signal(status, datetime.now(timezone.utc))
+
+
+def timer_history_schedule(cells, schedule, minutes):
+    # Missing/incomplete hours must never turn heating off.
+    result = {day: list(schedule[day]) for day in ADVANCED_TIMER_DAYS}
+    updated = 0
+    skipped = 0
+    for day in ADVANCED_TIMER_DAYS:
+        for hour, cell in enumerate(cells[day]):
+            if cell["available_seconds"] < 55 * 60:
+                skipped += 1
+                continue
+            normalized = cell["demand_seconds"] * min(1.0, 3600 / cell["available_seconds"])
+            value = normalized > minutes * 60
+            updated += result[day][hour] != value
+            result[day][hour] = value
+    return result, updated, skipped
+
+
+def refresh_auto_timer_history(now):
+    global auto_timer_history_checked, auto_timer_history_summary
+    settings = get_advanced_timer_settings()
+    if not (
+        settings["enabled"] and settings.get("auto_timer_enabled")
+        and settings.get("auto_timer_mode") == "history"
+    ):
+        return
+    end = now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    key = (end.isoformat(), settings["heat_demand_minutes"], get_timezone_name())
+    with auto_timer_history_lock:
+        if key == auto_timer_history_checked:
+            return
+        start = end - timedelta(days=7)
+        rows = db.get_history(
+            ["call_for_heat"],
+            (start - timedelta(seconds=120)).isoformat(), end.isoformat()
+        )
+        cells = build_timer_heat_overlay(rows, start, end, get_timezone())
+        schedule, changed, skipped = timer_history_schedule(
+            cells, settings["auto_schedule"], settings["heat_demand_minutes"]
+        )
+        with advanced_timer_lock:
+            if not (
+                advanced_timer_settings["enabled"]
+                and advanced_timer_settings.get("auto_timer_enabled")
+                and advanced_timer_settings.get("auto_timer_mode") == "history"
+                and advanced_timer_settings.get("heat_demand_minutes", 30)
+                    == settings["heat_demand_minutes"]
+            ):
+                return
+            if changed:
+                advanced_timer_settings["auto_schedule"] = schedule
+                advanced_timer_settings["last_slot"] = None
+                save_advanced_timer_settings()
+        auto_timer_history_checked = key
+        auto_timer_history_summary = {
+            "updated": now.isoformat(), "changed": changed, "incomplete": skipped
+        }
+        if changed:
+            db.add_activity(
+                "SETTING", "Auto timer history",
+                f"{changed} fields updated; {skipped} incomplete hours preserved; "
+                f"threshold >{settings['heat_demand_minutes']} min/hour"
+            )
+
+
+@app.post("/api/v1/settings/advanced-timer/heat-controls")
+def set_timer_heat_controls(
+    indicator_enabled: bool = Query(None),
+    threshold_minutes: int = Query(None, ge=0, le=59),
+    auto_enabled: bool = Query(None),
+    auto_mode: str = Query(None),
+    confirmed: bool = Query(False),
+    stable_seconds: int = Query(None, ge=5, le=7200),
+    min_on_seconds: int = Query(None, ge=0, le=7200),
+    min_off_seconds: int = Query(None, ge=0, le=7200),
+):
+    global auto_timer_history_checked
+    if auto_mode is not None and auto_mode not in ("history", "live"):
+        raise HTTPException(status_code=400, detail="Invalid Auto timer mode")
+    with advanced_timer_lock:
+        settings = dict(advanced_timer_settings)
+        requested = dict(settings)
+        changes = {
+            "heat_indicator_enabled": indicator_enabled,
+            "heat_demand_minutes": threshold_minutes,
+            "auto_timer_enabled": auto_enabled,
+            "auto_timer_mode": auto_mode,
+            "heat_call_stable_seconds": stable_seconds,
+            "heat_call_min_on_seconds": min_on_seconds,
+            "heat_call_min_off_seconds": min_off_seconds,
+        }
+        requested.update({key: value for key, value in changes.items() if value is not None})
+        if timer_configuration_error:
+            raise HTTPException(status_code=409, detail="Repair/reset the invalid weekly schedule first")
+        validate_timer_config(requested)
+        needs_confirmation = requested["auto_timer_enabled"] and (
+            not settings["auto_timer_enabled"]
+            or requested["auto_timer_mode"] != settings["auto_timer_mode"]
+            or any(requested[key] != settings.get(key, default) for key, default in HEAT_DEFAULTS.items())
+            or (
+                requested["auto_timer_mode"] == "history"
+                and requested["heat_demand_minutes"] != settings["heat_demand_minutes"]
+            )
+        )
+        if needs_confirmation and not confirmed:
+            raise HTTPException(status_code=409, detail="Extra confirmation required")
+        if needs_confirmation and requested["auto_timer_mode"] == "live":
+            signal = get_auto_timer_call(force=True)
+            if not signal["connected"]:
+                raise HTTPException(status_code=409, detail="Heat demand signal unavailable")
+        for key, value in changes.items():
+            if value is not None:
+                advanced_timer_settings[key] = value
+        if auto_enabled is True:
+            advanced_timer_settings["enabled"] = True
+        elif auto_enabled is False and not settings.get("selected_plan_id"):
+            advanced_timer_settings["enabled"] = False
+        save_advanced_timer_settings()
+    auto_timer_history_checked = None
+    db.add_activity(
+        "SETTING", "Timer heat controls",
+        "Indicator=%s; threshold >%s min; Auto timer=%s (%s)" % (
+            requested["heat_indicator_enabled"], requested["heat_demand_minutes"],
+            requested["auto_timer_enabled"], requested["auto_timer_mode"]
+        )
+    )
+    return get_advanced_timer_api()
+
+
 @app.get("/api/v1/home-assistant/heat-demand")
 def get_home_assistant_heat_demand_api():
 
@@ -6902,7 +7010,7 @@ def calculate_heat_demand_analysis(days=30):
 
     days = max(
         1,
-        min(days, 365)
+        min(days, 90)
     )
 
     zone = get_timezone()
@@ -7499,7 +7607,7 @@ def get_heat_demand_analysis_api(
     days: int = Query(
         30,
         ge=1,
-        le=365
+        le=90
     )
 ):
 
@@ -7647,7 +7755,7 @@ def set_home_assistant_settings_api(
 
     save_home_assistant_settings()
 
-    status = get_home_assistant_temperature()
+    status = get_home_assistant_temperature(force=True)
 
     try:
         db.add_activity(
@@ -7674,7 +7782,7 @@ def set_home_assistant_settings_api(
 @app.post("/api/v1/settings/home-assistant/test")
 def test_home_assistant_api():
 
-    return get_home_assistant_temperature()
+    return get_home_assistant_temperature(force=True)
 
 
 @app.get("/api/v1/settings/timezone")
@@ -8305,7 +8413,7 @@ def _set_controller_setting_impl(
         )
 
     try:
-        response = burner.setItem(
+        response = send_controller_write(
             parameter,
             value
         )
@@ -8396,6 +8504,45 @@ def set_controller_setting(parameter: str, value: str = Query(...)):
     return _set_controller_setting_impl(parameter, value)
 
 
+def controller_state_snapshot():
+    with state_lock:
+        return copy.deepcopy(live_data)
+
+
+def send_controller_write(parameter, value, automatic=False):
+    if parameter not in ("burner_on", "burner_off"):
+        return burner.setItem(parameter, value)
+    action = "start" if parameter == "burner_on" else "stop"
+    response = burner_command_guard.execute(
+        action, lambda: burner.setItem(parameter, value), controller_state_snapshot(),
+        manual_stop=not automatic and action == "stop",
+    )
+    if isinstance(response, CommandOutcomeUnknown):
+        logger.warning("Burner %s outcome unknown: %s", action, response)
+        try:
+            db.add_activity("BURNER", "Command outcome unknown", action.upper() + ": " + str(response), response="UNKNOWN")
+        except Exception:
+            logger.exception("Could not log unknown burner command")
+    return response
+
+
+@app.get("/api/v1/controller/command-status")
+def get_burner_command_status():
+    return burner_command_guard.status(controller_state_snapshot())
+
+
+@app.post("/api/v1/controller/command-status/review")
+def review_burner_command_status():
+    try:
+        status = burner_command_guard.review(controller_state_snapshot())
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    with heating_runtime.lock:
+        heating_runtime.last_request = None
+    db.add_activity("BURNER", "Command status reviewed", "Automatic control may reevaluate the fresh burner state")
+    return status
+
+
 @app.post("/api/v1/controller/burner/{action}")
 def controller_burner_command(action: str):
 
@@ -8429,7 +8576,7 @@ def controller_burner_command(action: str):
         )
 
     try:
-        response = burner.setItem(
+        response = send_controller_write(
             command,
             "0"
         )
@@ -8445,6 +8592,10 @@ def controller_burner_command(action: str):
             detail=str(exc)
         )
 
+    if isinstance(response, CommandOutcomeUnknown):
+        raise HTTPException(status_code=504, detail="Command outcome unknown; check burner state before retrying: " + str(response))
+    if isinstance(response, CommandNotSent):
+        raise HTTPException(status_code=409, detail=str(response))
     if str(response) != "OK":
         raise HTTPException(
             status_code=400,
@@ -8492,167 +8643,26 @@ advanced_timer_thread_started = False
 
 
 def advanced_timer_burner_is_running():
-
     with state_lock:
-        values = dict(live_data.get("values", {}))
-
-    mode = str(
-        values.get("mode", "")
-    ).strip().lower()
-
+        snapshot = copy.deepcopy(live_data)
+    if not fresh_snapshot(snapshot, datetime.now(timezone.utc)):
+        return None
+    mode = str(snapshot.get("values", {}).get("mode", "")).strip().lower()
     if not mode:
         return None
-
-    stopped_modes = {
-        "stopped",
-        "shut off",
-        "summer stop"
-    }
-
-    return mode not in stopped_modes
+    return mode not in {"stopped", "shut off", "summer stop"}
 
 
-def advanced_timer_action_reason(action):
-    """
-    Return the best documented reason for an automatic
-    burner START/STOP command.
-
-    The text is derived from the same Timer + Weather decision
-    used by Woody Monitor. We deliberately do not invent a
-    cause which cannot be established.
-    """
-
-    action = str(action).lower()
-
-    try:
-
-        settings = get_advanced_timer_settings()
-
-        decision = (
-            settings.get("decision", {})
-            if isinstance(settings, dict)
-            else {}
-        )
-
-        summer_stop = bool(
-            decision.get(
-                "summer_stop_active",
-                False
-            )
-        )
-
-        weather_enabled = bool(
-            decision.get(
-                "weather_enabled",
-                False
-            )
-        )
-
-        weather_available = (
-            decision.get(
-                "weather_available",
-                True
-            )
-            is not False
-        )
-
-        weather_preview = bool(
-            decision.get(
-                "weather_preview",
-                True
-            )
-        )
-
-        curve = decision.get(
-            "weather_curve"
-        )
-
-        full_day = bool(
-            decision.get(
-                "weather_full_day",
-                False
-            )
-        )
-
-        source = str(
-            decision.get(
-                "source",
-                decision.get(
-                    "decision_source",
-                    ""
-                )
-            )
-            or ""
-        ).strip()
-
-        if summer_stop:
-
-            if action == "stop":
-                return (
-                    "Summer Stop · outdoor temperature "
-                    "above configured limit"
-                )
-
-            return "Summer Stop"
-
-        if (
-            weather_enabled
-            and weather_available
-            and not weather_preview
-            and curve
-        ):
-
-            try:
-                curve_number = int(curve)
-            except (
-                TypeError,
-                ValueError
-            ):
-                curve_number = None
-
-            curve_name = (
-                weather_curve_display_name(
-                    curve_number
-                )
-            )
-
-            if action == "start":
-
-                if full_day:
-                    return (
-                        "Weather Compensation · "
-                        f"{curve_name} · continuous operation"
-                    )
-
-                return (
-                    "Weather Compensation · "
-                    f"{curve_name}"
-                )
-
-            return (
-                "Weather Compensation / Advanced Timer "
-                "schedule no longer requests heat"
-            )
-
-        if source and source.lower() != "timer":
-            return source
-
-    except Exception:
-
-        logger.exception(
-            "Could not determine Advanced Timer action reason"
-        )
-
-    if action == "start":
-        return "Advanced Timer schedule became active"
-
-    if action == "stop":
-        return "Advanced Timer schedule ended"
-
-    return "Advanced Timer"
+def advanced_timer_action_reason(action, decision=None):
+    if decision is None:
+        decision = get_heating_decision()
+    state = "ON" if decision.get("final_on") else "OFF"
+    return "%s; requested %s; source=%s" % (
+        decision.get("reason", "Advanced Timer"), state, decision.get("source", "unknown")
+    )
 
 
-def execute_advanced_timer_action(action):
+def execute_advanced_timer_action(action, expected_signature=None, decision=None):
 
     global burner
 
@@ -8663,6 +8673,10 @@ def execute_advanced_timer_action(action):
                 True
             )
         )
+
+    if expected_signature is not None:
+        if heating_configuration_signature() != expected_signature:
+            return False
 
     commands = {
         "start": "burner_on",
@@ -8735,9 +8749,14 @@ def execute_advanced_timer_action(action):
 
             return False
 
-        response = burner.setItem(
+        if expected_signature is not None:
+            if heating_configuration_signature() != expected_signature:
+                return False
+
+        response = send_controller_write(
             command,
-            "0"
+            "0",
+            automatic=True
         )
 
         if str(response) != "OK":
@@ -8755,29 +8774,30 @@ def execute_advanced_timer_action(action):
             command
         )
 
-        reason = advanced_timer_action_reason(
-            action
-        )
-
-        db.add_activity(
-            "BURNER",
-            (
-                "Burner started"
-                if str(action).lower() == "start"
-                else "Burner stopped"
-            ),
-            reason,
-            payload=getattr(
-                burner,
-                "last_write_payload_hex",
-                None
-            ),
-            response=getattr(
-                burner,
-                "last_write_response",
-                None
-            ) or str(response)
-        )
+        try:
+            reason = advanced_timer_action_reason(action, decision)
+    
+            db.add_activity(
+                "BURNER",
+                (
+                    "Burner started"
+                    if str(action).lower() == "start"
+                    else "Burner stopped"
+                ),
+                reason,
+                payload=getattr(
+                    burner,
+                    "last_write_payload_hex",
+                    None
+                ),
+                response=getattr(
+                    burner,
+                    "last_write_response",
+                    None
+                ) or str(response)
+            )
+        except Exception:
+            logger.exception("Burner command accepted, but activity logging failed; command will not be repeated")
 
         return True
 
@@ -8791,350 +8811,162 @@ def execute_advanced_timer_action(action):
         return False
 
 
+burner_command_guard = BurnerCommandGuard(BASE_DIR / "data" / "burner_command_state.json")
+
+heating_runtime = HeatingRuntime(BASE_DIR / "data" / "heating_control_state.json")
+
+
+def heating_configuration_signature():
+    timer = get_advanced_timer_settings()
+    for key in ("last_slot", "last_action", "active_plan_name"):
+        timer.pop(key, None)
+    with weather_compensation_lock:
+        weather = copy.deepcopy(weather_compensation_settings)
+    return json.dumps([timer, weather, get_timezone_name()], sort_keys=True)
+
+
+def compute_heating_decision(now):
+    timer = get_advanced_timer_settings()
+    with weather_compensation_lock:
+        weather_enabled = weather_compensation_settings["enabled"]
+    direct = timer.get("auto_timer_enabled") and timer.get("auto_timer_mode") == "live"
+    weather = calculate_weather_compensation(now=now) if weather_enabled and not direct else {"enabled": weather_enabled}
+
+    if weather_enabled and not direct and not weather.get("preview_mode", True):
+        with weather_compensation_lock:
+            config = json.dumps(
+                {
+                    "curves": weather_compensation_settings["curves"],
+                    "summer_stop_temp": weather_compensation_settings["summer_stop_temp"],
+                },
+                sort_keys=True,
+            )
+
+        config_id = hashlib.sha256(config.encode()).hexdigest()
+        memory_path = BASE_DIR / "data" / "weather_last_valid.json"
+
+        if weather.get("available"):
+            selection = {
+                "version": 1,
+                "configuration": config_id,
+                "saved_at": now.isoformat(),
+                "active_curve": weather.get("active_curve"),
+                "active_before_minutes": weather.get("active_before_minutes", 0),
+                "active_after_minutes": weather.get("active_after_minutes", 0),
+                "full_day": weather.get("full_day", False),
+                "summer_stop_active": bool(weather.get("summer_stop_active")),
+            }
+            try:
+                save_selection(memory_path, selection)
+            except (OSError, ValueError, TypeError):
+                logger.exception("Cannot save last valid weather curve")
+                # Continue using the current valid weather calculation.
+        else:
+            selection = load_selection(memory_path, config_id)
+            if selection is not None:
+                weather.update(selection)
+                weather["available"] = False
+                weather["using_last_valid_curve"] = True
+
+    signal = get_auto_timer_call() if direct else {}
+    decision = base_decision(timer, weather, signal, now, get_timezone_name(), advanced_timer_burner_is_running())
+    if timer_configuration_error:
+        decision.update(final_on=None, blocked_reason="Invalid timer configuration", configuration_error=timer_configuration_error)
+    decision = heating_runtime.evaluate(decision, timer, now, time.monotonic())
+    command_status = burner_command_guard.status(controller_state_snapshot(), now, reconcile=True)
+    decision["command_status"] = command_status
+    if command_status["blocked"]:
+        decision.update(final_on=None, blocked_reason=command_status["reason"])
+    if decision['source'] == 'weather-unavailable-hold':
+        decision['next_transition'] = None
+    elif timer['enabled'] and not direct and decision['source'] != 'summer-stop':
+        use_weather = decision['weather_enabled'] and (decision['weather_available'] or decision.get('using_last_valid_curve')) and not decision['weather_preview']
+        with heating_runtime.lock:
+            excluded = copy.deepcopy(heating_runtime.state['finished_periods']) if use_weather else []
+        decision['next_transition'] = next_transition(
+            now, timer['schedule'], get_timezone_name(),
+            decision['weather_before_minutes'] if use_weather else 0,
+            decision['weather_after_minutes'] if use_weather else 0,
+            decision['weather_full_day'] if use_weather else False,
+            excluded,
+        )
+    return decision
+
+
+def get_heating_decision():
+    signature = heating_configuration_signature()
+    with heating_runtime.lock:
+        cached = copy.deepcopy(heating_runtime.last_decision)
+    if cached and cached.get("configuration_signature") == signature:
+        age = (datetime.now(timezone.utc) - utc_stamp(cached["evaluated_at"])).total_seconds()
+        if age <= 15:
+            cached.pop("configuration_signature", None)
+            return cached
+    # GET does not advance debounce, curve selection or durable period state.
+    timer = get_advanced_timer_settings()
+    decision = base_decision(timer, {}, {}, local_now(), get_timezone_name(), advanced_timer_burner_is_running())
+    decision.update(final_on=None, blocked_reason="Awaiting current engine evaluation", evaluation_pending=True)
+    return decision
+
+
 def advanced_timer_loop():
-
     global advanced_timer_thread_started
-
     if advanced_timer_thread_started:
         return
-
     advanced_timer_thread_started = True
-
-    logger.info(
-        "Advanced timer engine started"
-    )
-
-    last_checked_minute = None
-
-    # Last requested burner state.
-    #
-    # Commands are edge-triggered:
-    #
-    #   False -> True  = possible START
-    #   True  -> False = possible STOP
-    #
-    # While the requested state remains unchanged, Woody
-    # Monitor will not repeatedly send the same command just
-    # because the controller has not yet updated its mode.
-    last_control_decision = None
-
-    # Weather Compensation period tracking.
-    #
-    # Each weather-extended window belongs to one normal
-    # Advanced Timer period. The normal start/end timestamps form
-    # a stable ID which does not change when the active weather
-    # curve changes.
-    #
-    # If a period has already ended, a colder curve may not reopen
-    # that same period. A different future timer period remains
-    # free to start through its before-extension.
-    active_weather_period_id = None
-    finished_weather_period_id = None
-
+    last_check = None
+    logger.info("Advanced timer engine started with durable periods and Heat Call protection")
     while True:
-
         try:
-
             now = local_now()
-
-            minute_key = (
-                now.strftime(
-                    "%Y-%m-%d-%H-%M"
-                )
-            )
-
-            if minute_key == last_checked_minute:
-
-                time.sleep(2)
+            refresh_auto_timer_history(now)
+            signature = heating_configuration_signature()
+            check = (int(now.timestamp() // 5), signature)
+            if check == last_check:
+                time.sleep(1)
                 continue
-
-            with advanced_timer_lock:
-
-                enabled = bool(
-                    advanced_timer_settings[
-                        "enabled"
-                    ]
-                )
-
-                test_mode = bool(
-                    advanced_timer_settings.get(
-                        "test_mode",
-                        True
-                    )
-                )
-
-                day = (
-                    ADVANCED_TIMER_DAYS[
-                        now.weekday()
-                    ]
-                )
-
-                timer_desired_on = bool(
-                    advanced_timer_settings[
-                        "schedule"
-                    ][day][now.hour]
-                )
-
-            if not enabled:
-
-                last_checked_minute = None
-                last_control_decision = None
-
-                time.sleep(2)
-                continue
-
-            desired_on = (
-                timer_desired_on
-            )
-
-            decision_source = (
-                "timer"
-            )
-
-            with weather_compensation_lock:
-
-                weather_enabled = bool(
-                    weather_compensation_settings[
-                        "enabled"
-                    ]
-                )
-
-            weather_result = None
-
-            if weather_enabled:
-
-                weather_result = (
-                    calculate_weather_compensation()
-                )
-
-                if weather_result.get(
-                    "available"
-                ):
-
-                    weather_desired = bool(
-                        weather_result[
-                            "weather_desired_on_now"
-                        ]
-                    )
-
-                    if weather_result.get(
-                        "preview_mode",
-                        True
-                    ):
-
-                        # Preview:
-                        # calculate and display Weather
-                        # Compensation, but keep actual
-                        # burner decision on Advanced Timer.
-                        desired_on = (
-                            timer_desired_on
-                        )
-
-                        decision_source = (
-                            "weather-preview"
-                        )
-
-                    else:
-
-                        desired_on = (
-                            weather_desired
-                        )
-
-                        decision_source = (
-                            "weather"
-                        )
-
-                        # Identify the NORMAL Advanced Timer
-                        # period responsible for the current
-                        # weather-extended ON request.
-                        current_weather_period_id = None
-
-                        if (
-                            weather_desired
-                            and not weather_result.get(
-                                "full_day",
-                                False
-                            )
-                        ):
-                            current_weather_period_id = (
-                                timer_schedule_extended_period_at(
-                                    now,
-                                    get_advanced_timer_settings(),
-                                    weather_result.get(
-                                        "active_before_minutes",
-                                        0
-                                    ),
-                                    weather_result.get(
-                                        "active_after_minutes",
-                                        0
-                                    )
-                                )
-                            )
-
-                        if (
-                            weather_desired
-                            and current_weather_period_id
-                            is not None
-                        ):
-
-                            # Never reopen the exact same timer
-                            # period after it has already ended.
-                            if (
-                                finished_weather_period_id
-                                == current_weather_period_id
-                            ):
-                                desired_on = False
-                                decision_source = (
-                                    "weather-finished-period-lock"
-                                )
-
-                            else:
-                                # This is either the currently
-                                # running period or a genuinely
-                                # new timer period. Both are valid.
-                                active_weather_period_id = (
-                                    current_weather_period_id
-                                )
-
-                        elif (
-                            not weather_desired
-                            and last_control_decision is True
-                            and active_weather_period_id
-                            is not None
-                        ):
-                            # The extended window really ended.
-                            # Remember its stable normal timer ID.
-                            finished_weather_period_id = (
-                                active_weather_period_id
-                            )
-                            active_weather_period_id = None
-
-
-                else:
-
-                    # Missing weather data must never
-                    # disable the normal timer.
-                    desired_on = (
-                        timer_desired_on
-                    )
-
-                    decision_source = (
-                        "weather-unavailable-timer"
-                    )
-
-            running = (
-                advanced_timer_burner_is_running()
-            )
-
-            if running is None:
-
-                last_checked_minute = (
-                    minute_key
-                )
-
-                time.sleep(2)
-                continue
-
-            action = (
-                "start"
-                if desired_on
-                else "stop"
-            )
-
-            # Commands are sent only when the requested
-            # control state changes.
-            #
-            # This prevents repeated START commands while the
-            # pellet burner is already starting but still
-            # reports e.g. "Shut off" for a short period.
-            state_changed = (
-                last_control_decision is None
-                or
-                last_control_decision != desired_on
-            )
-
-            should_command = (
-                state_changed
-                and
-                (
-                    (desired_on and not running)
-                    or
-                    (
-                        not desired_on
-                        and running
-                    )
-                )
-            )
-
+            last_check = check
+            decision = compute_heating_decision(now)
+            decision["configuration_signature"] = signature
+            desired = decision["final_on"]
+            running = decision["running"]
             success = True
-
-            if should_command:
-
-                success = (
-                    execute_advanced_timer_action(
-                        action
-                    )
-                )
-
-                if success:
-
-                    with advanced_timer_lock:
-
-                        advanced_timer_settings[
-                            "last_slot"
-                        ] = minute_key
-
-                        advanced_timer_settings[
-                            "last_action"
-                        ] = action
-
-                        save_advanced_timer_settings()
-
-            # Remember the desired state when:
-            #
-            # 1. no command was necessary because the burner
-            #    was already in the requested state, or
-            # 2. the command was successfully accepted.
-            #
-            # If a command genuinely fails, leave the old state
-            # intact so it may be retried on the next cycle.
-            if (
-                not should_command
-                or success
-            ):
-                last_control_decision = (
-                    desired_on
-                )
-
-            last_checked_minute = (
-                minute_key
-            )
-
-            logger.info(
-                "Advanced timer: %s %02d:%02d "
-                "timer=%s desired=%s "
-                "source=%s running=%s action=%s",
-                day,
-                now.hour,
-                now.minute,
-                timer_desired_on,
-                desired_on,
-                decision_source,
-                running,
-                (
-                    action
-                    if should_command
-                    else "none"
-                )
-            )
-
+            commanded = False
+            if desired is not None and decision["enabled"]:
+                changed = heating_runtime.last_request is None or heating_runtime.last_request != desired
+                commanded = changed and desired != running
+                # Always establish durable state, including when no command is
+                # needed because the burner already matches the requested state.
+                if heating_configuration_signature() != signature:
+                    decision.update(final_on=None, blocked_reason="Configuration changed; awaiting reevaluation")
+                    success = False
+                elif not heating_runtime.before_command(decision, now):
+                    decision.update(final_on=None, blocked_reason=heating_runtime.storage_error)
+                    success = False
+                elif commanded:
+                    action = "start" if desired else "stop"
+                    success = execute_advanced_timer_action(action, expected_signature=signature, decision=decision)
+                    if success:
+                        # Controller acceptance is acknowledged before optional
+                        # activity/status persistence, preventing duplicate writes.
+                        heating_runtime.acknowledge(decision, True, now, True)
+                        try:
+                            with advanced_timer_lock:
+                                advanced_timer_settings["last_slot"] = now.isoformat()
+                                advanced_timer_settings["last_action"] = action
+                                save_advanced_timer_settings()
+                        except OSError:
+                            logger.exception("Command accepted; could not save timer status")
+                    else:
+                        decision["blocked_reason"] = "Command not accepted or network safeguard blocked it"
+                if not commanded or not success:
+                    heating_runtime.acknowledge(decision, success, now, commanded)
+            decision["command_sent"] = bool(commanded and success)
+            with heating_runtime.lock:
+                heating_runtime.last_decision = copy.deepcopy(decision)
         except Exception:
-
-            logger.exception(
-                "Advanced timer loop error"
-            )
-
-        time.sleep(2)
+            logger.exception("Advanced timer loop error")
+        time.sleep(1)
 
 
 # ============================================================
@@ -9267,7 +9099,7 @@ def default_weather_curves():
             "full_day": False
         },
         {
-            "to_temp": 5.5,
+            "to_temp": 5.0,
             "before_minutes": 0,
             "after_minutes": 120,
             "full_day": False
@@ -9316,9 +9148,11 @@ def validate_weather_curves(curves):
 
         for index, curve in enumerate(curves):
 
-            threshold = float(
-                curve["to_temp"]
-            )
+            threshold = finite_temperature(curve["to_temp"])
+            if threshold is None:
+                return False
+            if "full_day" in curve and type(curve["full_day"]) is not bool:
+                return False
 
             legacy = int(
                 curve.get(
@@ -9370,6 +9204,10 @@ def validate_weather_curves(curves):
     except Exception:
         return False
 
+    # Curve 5's lower bound is derived from Non-stop (Curve 6).
+    # Normalize legacy files and stale API clients without changing Curve 6.
+    parsed[4]["to_temp"] = parsed[5]["to_temp"]
+
     thresholds = [
         curve["to_temp"]
         for curve in parsed
@@ -9378,7 +9216,7 @@ def validate_weather_curves(curves):
     if not all(
         thresholds[index] >
         thresholds[index + 1]
-        for index in range(5)
+        for index in range(4)
     ):
         return False
 
@@ -9386,119 +9224,47 @@ def validate_weather_curves(curves):
 
 
 
+weather_configuration_error = None
+
+
 def load_weather_compensation_settings():
-
+    global weather_configuration_error
     try:
-
-        path = Path(
-            WEATHER_COMPENSATION_FILE
-        )
-
+        path = Path(WEATHER_COMPENSATION_FILE)
         if not path.exists():
             return
-
-        with path.open("r") as f:
-            data = json.load(f)
-
-        weather_compensation_settings[
-            "enabled"
-        ] = bool(
-            data.get("enabled", False)
-        )
-
-        try:
-            weather_compensation_settings[
-                "summer_stop_temp"
-            ] = float(
-                data.get(
-                    "summer_stop_temp",
-                    18.0
-                )
-            )
-        except (
-            TypeError,
-            ValueError
-        ):
-            weather_compensation_settings[
-                "summer_stop_temp"
-            ] = 18.0
-
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict):
+            raise ValueError("Weather configuration must be an object")
+        for key, default in (("enabled", False), ("preview_mode", True)):
+            if type(data.get(key, default)) is not bool:
+                raise ValueError("Invalid weather boolean: " + key)
         curves = data.get("curves")
-
-        from weather_curve_migration import migrate_curves
-
         if isinstance(curves, list) and len(curves) == 5:
+            from weather_curve_migration import migrate_curves
             curves = migrate_curves(curves)
-
-        parsed = validate_weather_curves(
-            curves
-        )
-
-        if parsed:
-
-            # New time-extension format.
-            weather_compensation_settings[
-                "curves"
-            ] = parsed
-
-            weather_compensation_settings[
-                "preview_mode"
-            ] = bool(
-                data.get(
-                    "preview_mode",
-                    True
-                )
+        parsed = validate_weather_curves(curves)
+        summer = finite_temperature(data.get("summer_stop_temp", 18))
+        if not parsed or summer is None or summer <= parsed[0]["to_temp"]:
+            raise ValueError("Invalid weather curves or Summer Stop temperature")
+        weather_configuration_error = None
+        with weather_compensation_lock:
+            weather_compensation_settings.update(
+                enabled=data.get("enabled", False), preview_mode=data.get("preview_mode", True),
+                curves=parsed, summer_stop_temp=summer, history_hours=6.0, history_weight=0.5,
             )
-
-        else:
-
-            # Existing installation used the previous
-            # "hours per day" weather model.
-            #
-            # Do not allow that old configuration to
-            # activate the new logic automatically.
-            weather_compensation_settings[
-                "curves"
-            ] = default_weather_curves()
-
-            weather_compensation_settings[
-                "preview_mode"
-            ] = True
-
-            logger.info(
-                "Old Weather Compensation configuration "
-                "converted to time-extension model in Preview Mode"
-            )
-
-        # This model intentionally always uses:
-        # current temp + 6-hour average, 50/50.
-        weather_compensation_settings[
-            "history_hours"
-        ] = 6.0
-
-        weather_compensation_settings[
-            "history_weight"
-        ] = 0.50
-
-        logger.info(
-            "Loaded Weather Compensation: "
-            "enabled=%s preview=%s",
-            weather_compensation_settings[
-                "enabled"
-            ],
-            weather_compensation_settings[
-                "preview_mode"
-            ]
-        )
-
-    except Exception:
-
-        logger.exception(
-            "Could not load Weather Compensation settings"
-        )
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        with weather_compensation_lock:
+            weather_compensation_settings.update(enabled=False, preview_mode=True)
+        weather_configuration_error = str(exc)
+        logger.error("Invalid weather configuration; live weather control disabled: %s", exc)
 
 
 def save_weather_compensation_settings():
+
+    # All callers hold weather_compensation_lock.
+    curves = weather_compensation_settings["curves"]
+    curves[4]["to_temp"] = curves[5]["to_temp"]
 
     path = Path(
         WEATHER_COMPENSATION_FILE
@@ -9525,110 +9291,47 @@ def save_weather_compensation_settings():
 
 
 def get_weather_temperature_data():
-
-    end_dt = datetime.now(
-        timezone.utc
-    )
-
-    start_dt = (
-        end_dt -
-        timedelta(hours=6)
-    )
-
-    rows = db.get_history(
-        ["outside_temp"],
-        start_dt.isoformat(),
-        end_dt.isoformat(),
-        bucket_seconds=900
-    )
-
-    values = []
-
+    now = datetime.now(timezone.utc)
+    rows = db.get_history(["outside_temp"], (now - timedelta(hours=6)).isoformat(), now.isoformat(), bucket_seconds=900)
+    samples = []
+    latest = None
     for row in rows:
-
+        value = finite_temperature(row.get("value"))
         try:
-            values.append(
-                float(
-                    row["value"]
-                )
-            )
-
-        except (
-            TypeError,
-            ValueError,
-            KeyError
-        ):
-            pass
-
-    average_temp = (
-        sum(values) / len(values)
-        if values
-        else None
+            stamp = utc_stamp(row.get("timestamp"))
+        except (ValueError, TypeError):
+            continue
+        if value is not None and -5 <= (now - stamp).total_seconds() <= 6 * 3600:
+            samples.append((stamp, value))
+            latest = max(latest, stamp) if latest else stamp
+    average, coverage_seconds, sample_count = time_weighted_temperature(
+        samples, now, window_seconds=6 * 3600, max_gap_seconds=900
     )
-
-    current_temp = None
-
-    try:
-
-        with state_lock:
-
-            current_value = (
-                live_data
-                .get("values", {})
-                .get("outside_temp")
-            )
-
-        if current_value is not None:
-            current_temp = float(
-                current_value
-            )
-
-    except (
-        TypeError,
-        ValueError,
-        AttributeError
-    ):
-        current_temp = None
-
-    if (
-        current_temp is None
-        and values
-    ):
-        current_temp = values[-1]
-
-    return (
-        current_temp,
-        average_temp,
-        len(values)
-    )
+    with state_lock:
+        snapshot = copy.deepcopy(live_data)
+    current = finite_temperature(snapshot.get("values", {}).get("outside_temp")) if fresh_snapshot(snapshot, now) else None
+    # Historical data may inform the average but never replace a fresh live sensor.
+    if not samples or latest is None or (now - latest).total_seconds() > 900:
+        average = None
+    coverage_minutes = round(coverage_seconds / 60.0, 1)
+    if current is None:
+        return None, None, sample_count, coverage_minutes
+    return current, average, sample_count, coverage_minutes
 
 
-def weather_control_temperature(
-    current_temp,
-    average_temp
-):
-
-    if (
-        current_temp is None
-        and average_temp is None
-    ):
-        return None
-
+def weather_control_temperature(current_temp, average_temp, history_coverage_minutes=360):
+    current_temp = finite_temperature(current_temp)
+    average_temp = finite_temperature(average_temp)
     if current_temp is None:
-        return average_temp
-
+        return None
     if average_temp is None:
         return current_temp
-
-    # Equal combination requested:
-    #
-    # Weather temperature =
-    # (current + 6-hour average) / 2
-
-    return (
-        current_temp +
-        average_temp
-    ) / 2.0
+    try:
+        coverage = max(0.0, min(float(history_coverage_minutes), 360.0))
+    except (TypeError, ValueError):
+        coverage = 0.0
+    history_weight = 0.5 * coverage / 360.0
+    return current_temp * (1.0 - history_weight) + average_temp * history_weight
 
 
 
@@ -9662,7 +9365,7 @@ def weather_curve_pending_status():
         return pending, remaining
 
 
-def weather_active_curve(effective_temp, curves):
+def weather_active_curve(effective_temp, curves, update_state=True):
     import time
 
     global _weather_curve_runtime_selection
@@ -9696,6 +9399,8 @@ def weather_active_curve(effective_temp, curves):
 
     with _weather_curve_state_lock:
         previous = _weather_curve_runtime_selection
+        if not update_state:
+            return previous if previous is not None and 1 <= previous <= len(curves) else candidate
 
         if previous is None or not 1 <= previous <= len(curves):
             _weather_curve_runtime_selection = candidate
@@ -9741,7 +9446,8 @@ def weather_active_curve(effective_temp, curves):
 
 def weather_summer_stop_active(
     effective_temp,
-    summer_stop_temp
+    summer_stop_temp,
+    update_state=True,
 ):
     """
     Return Summer Stop state with hysteresis.
@@ -9800,9 +9506,8 @@ def weather_summer_stop_active(
                 + hysteresis
             )
 
-        _weather_summer_stop_runtime = (
-            active
-        )
+        if update_state:
+            _weather_summer_stop_runtime = active
 
         return active
 
@@ -9823,248 +9528,18 @@ def timer_schedule_on_at(
     )
 
 
-def timer_schedule_extended_period_at(
-    moment,
-    timer,
-    before_minutes=0,
-    after_minutes=0
-):
-    """
-    Return the normal Advanced Timer period whose weather-
-    extended window contains moment.
-
-    The tuple (normal_start, normal_end) is a stable period ID.
-    Changing Weather Compensation before/after minutes therefore
-    does not change the identity of the underlying timer period.
-    """
-
-    before_minutes = max(
-        0,
-        min(
-            720,
-            int(before_minutes or 0)
-        )
-    )
-
-    after_minutes = max(
-        0,
-        min(
-            720,
-            int(after_minutes or 0)
-        )
-    )
-
-    midnight = moment.replace(
-        hour=0,
-        minute=0,
-        second=0,
-        microsecond=0
-    )
-
-    # Weather extensions are limited to 12 hours, so checking
-    # neighbouring days is sufficient, including across midnight.
-    for day_offset in (-1, 0, 1):
-
-        day_start = (
-            midnight +
-            timedelta(days=day_offset)
-        )
-
-        day_name = (
-            ADVANCED_TIMER_DAYS[
-                day_start.weekday()
-            ]
-        )
-
-        schedule = timer[
-            "schedule"
-        ][day_name]
-
-        period_start = None
-
-        for hour in range(25):
-
-            enabled = (
-                bool(schedule[hour])
-                if hour < 24
-                else False
-            )
-
-            if (
-                enabled
-                and period_start is None
-            ):
-                period_start = hour
-
-            if (
-                not enabled
-                and period_start is not None
-            ):
-
-                normal_start = (
-                    day_start +
-                    timedelta(
-                        hours=period_start
-                    )
-                )
-
-                normal_end = (
-                    day_start +
-                    timedelta(hours=hour)
-                )
-
-                extended_start = (
-                    normal_start -
-                    timedelta(
-                        minutes=before_minutes
-                    )
-                )
-
-                extended_end = (
-                    normal_end +
-                    timedelta(
-                        minutes=after_minutes
-                    )
-                )
-
-                if (
-                    extended_start <= moment <
-                    extended_end
-                ):
-                    return (
-                        normal_start,
-                        normal_end
-                    )
-
-                period_start = None
-
-    return None
+def timer_schedule_extended_period_at(moment, timer, before_minutes=0, after_minutes=0):
+    _, period = schedule_window(moment, timer["schedule"], get_timezone_name(), before_minutes, after_minutes)
+    return tuple(utc_stamp(t) for t in period) if period else None
 
 
-def timer_schedule_extended_on_at(
-    moment,
-    timer,
-    before_minutes=0,
-    after_minutes=0,
-    full_day=False
-):
-
-    if full_day:
-        return True
-
-    before_minutes = max(
-        0,
-        min(
-            720,
-            int(before_minutes or 0)
-        )
-    )
-
-    after_minutes = max(
-        0,
-        min(
-            720,
-            int(after_minutes or 0)
-        )
-    )
-
-    if (
-        before_minutes == 0
-        and after_minutes == 0
-    ):
-        return timer_schedule_on_at(
-            moment,
-            timer
-        )
-
-    midnight = moment.replace(
-        hour=0,
-        minute=0,
-        second=0,
-        microsecond=0
-    )
-
-    # Check neighbouring days because an extension
-    # may cross midnight.
-    for day_offset in (-1, 0, 1):
-
-        day_start = (
-            midnight +
-            timedelta(days=day_offset)
-        )
-
-        day_name = (
-            ADVANCED_TIMER_DAYS[
-                day_start.weekday()
-            ]
-        )
-
-        schedule = timer[
-            "schedule"
-        ][day_name]
-
-        period_start = None
-
-        # Build contiguous timer periods.
-        # Example 08 + 09 becomes one period 08:00-10:00.
-        for hour in range(25):
-
-            enabled = (
-                bool(schedule[hour])
-                if hour < 24
-                else False
-            )
-
-            if (
-                enabled
-                and period_start is None
-            ):
-                period_start = hour
-
-            if (
-                not enabled
-                and period_start is not None
-            ):
-
-                normal_start = (
-                    day_start +
-                    timedelta(
-                        hours=period_start
-                    )
-                )
-
-                normal_end = (
-                    day_start +
-                    timedelta(hours=hour)
-                )
-
-                extended_start = (
-                    normal_start -
-                    timedelta(
-                        minutes=before_minutes
-                    )
-                )
-
-                extended_end = (
-                    normal_end +
-                    timedelta(
-                        minutes=after_minutes
-                    )
-                )
-
-                if (
-                    extended_start <= moment <
-                    extended_end
-                ):
-                    return True
-
-                period_start = None
-
-    return False
+def timer_schedule_extended_on_at(moment, timer, before_minutes=0, after_minutes=0, full_day=False):
+    desired, _ = schedule_window(moment, timer["schedule"], get_timezone_name(), before_minutes, after_minutes, full_day)
+    return desired
 
 
 
-def calculate_weather_compensation():
+def calculate_weather_compensation(now=None, update_state=True):
 
     with weather_compensation_lock:
 
@@ -10099,13 +9574,15 @@ def calculate_weather_compensation():
     (
         current_temp,
         average_temp,
-        sample_count
+        sample_count,
+        history_coverage_minutes
     ) = get_weather_temperature_data()
 
     effective_temp = (
         weather_control_temperature(
             current_temp,
-            average_temp
+            average_temp,
+            history_coverage_minutes
         )
     )
 
@@ -10118,10 +9595,12 @@ def calculate_weather_compensation():
             "preview_mode":
                 settings["preview_mode"],
             "reason":
-                "No outdoor temperature data",
+                "Outdoor temperature data unavailable, invalid or older than 120 seconds",
             "history_hours": 6.0,
             "history_samples":
                 sample_count,
+            "history_coverage_minutes":
+                history_coverage_minutes,
             "active_curve": None,
             "active_before_minutes": 0,
             "active_after_minutes": 0,
@@ -10139,7 +9618,8 @@ def calculate_weather_compensation():
     summer_stop_active = (
         weather_summer_stop_active(
             effective_temp,
-            summer_stop_temp
+            summer_stop_temp,
+            update_state=update_state,
         )
     )
 
@@ -10148,7 +9628,8 @@ def calculate_weather_compensation():
         if summer_stop_active
         else weather_active_curve(
             effective_temp,
-            settings["curves"]
+            settings["curves"],
+            update_state=update_state,
         )
     )
 
@@ -10163,10 +9644,8 @@ def calculate_weather_compensation():
 
     # Activity Log:
     # record only real changes of the effective heating curve.
-    log_weather_curve_selection(
-        active_curve,
-        summer_stop_active=summer_stop_active
-    )
+    if update_state:
+        log_weather_curve_selection(active_curve, summer_stop_active=summer_stop_active)
 
     before_minutes = 0
     after_minutes = 0
@@ -10225,7 +9704,7 @@ def calculate_weather_compensation():
         get_advanced_timer_settings()
     )
 
-    now = local_now()
+    now = now or local_now()
 
     current_day = (
         ADVANCED_TIMER_DAYS[
@@ -10353,6 +9832,8 @@ def calculate_weather_compensation():
         "history_hours": 6.0,
         "history_samples":
             sample_count,
+        "history_coverage_minutes":
+            history_coverage_minutes,
 
         "summer_stop_temp":
             summer_stop_temp,
@@ -10423,7 +9904,7 @@ def calculate_weather_compensation():
 def get_weather_compensation_api():
 
     result = (
-        calculate_weather_compensation()
+        calculate_weather_compensation(update_state=False)
     )
 
     with weather_compensation_lock:
@@ -10458,6 +9939,7 @@ def get_weather_compensation_api():
             ]
         }
 
+    result["configuration_error"] = weather_configuration_error
     return result
 
 
@@ -10468,6 +9950,8 @@ def set_weather_compensation_enabled(
     enabled: bool = Query(...)
 ):
 
+    if weather_configuration_error:
+        raise HTTPException(status_code=409, detail="Repair the weather configuration before enabling control")
     with weather_compensation_lock:
 
         weather_compensation_settings[
@@ -10494,6 +9978,8 @@ def set_weather_compensation_preview(
     enabled: bool = Query(...)
 ):
 
+    if weather_configuration_error:
+        raise HTTPException(status_code=409, detail="Repair the weather configuration before enabling control")
     with weather_compensation_lock:
 
         weather_compensation_settings[
@@ -10535,14 +10021,18 @@ def set_weather_compensation_config(
     curve5_after: int = Query(..., ge=0, le=720),
     curve6_to: float = Query(...)
 ):
+    global weather_configuration_error
     limits = [
         curve1_to, curve2_to, curve3_to,
-        curve4_to, curve5_to, curve6_to
+        # Keep accepting curve5_to for existing clients, but derive its value.
+        curve4_to, curve6_to, curve6_to
     ]
 
+    if any(finite_temperature(value) is None for value in [summer_stop_temp] + limits):
+        raise HTTPException(status_code=400, detail="Weather temperatures must be finite and between -60 and 80 C")
     if not all(
         limits[i] > limits[i + 1]
-        for i in range(5)
+        for i in range(4)
     ):
         raise HTTPException(
             status_code=400,
@@ -10593,6 +10083,7 @@ def set_weather_compensation_config(
         ] = curves
 
         save_weather_compensation_settings()
+        weather_configuration_error = None
 
     db.add_activity(
         "SETTING",
@@ -10608,224 +10099,14 @@ def set_weather_compensation_config(
 
 @app.get("/api/v1/settings/advanced-timer")
 def get_advanced_timer_api():
-
-    result = (
-        get_advanced_timer_settings()
-    )
-
-    now = local_now()
-
-    result["local_time"] = (
-        now.isoformat()
-    )
-
-    result["timezone"] = (
-        get_timezone_name()
-    )
-
-    day = (
-        ADVANCED_TIMER_DAYS[
-            now.weekday()
-        ]
-    )
-
-    timer_desired_on = bool(
-        result["schedule"][
-            day
-        ][now.hour]
-    )
-
-    desired_on = (
-        timer_desired_on
-    )
-
-    decision_source = "timer"
-
-    weather_enabled = False
-    weather_desired_on = None
-    weather_available = None
-    weather_preview = None
-    weather_curve = None
-    weather_extension = 0
-    weather_before = 0
-    weather_after = 0
-    weather_full_day = False
-    weather_temperature = None
-    summer_stop_temp = None
-    summer_stop_active = False
-
-    with weather_compensation_lock:
-
-        weather_enabled = bool(
-            weather_compensation_settings[
-                "enabled"
-            ]
-        )
-
-    if weather_enabled:
-
-        weather_result = (
-            calculate_weather_compensation()
-        )
-
-        weather_available = bool(
-            weather_result.get(
-                "available"
-            )
-        )
-
-        weather_preview = bool(
-            weather_result.get(
-                "preview_mode",
-                True
-            )
-        )
-
-        weather_curve = (
-            weather_result.get(
-                "active_curve"
-            )
-        )
-
-        weather_extension = int(
-            weather_result.get(
-                "active_extension_minutes",
-                0
-            ) or 0
-        )
-
-        weather_before = int(
-            weather_result.get(
-                "active_before_minutes",
-                0
-            ) or 0
-        )
-
-        weather_after = int(
-            weather_result.get(
-                "active_after_minutes",
-                0
-            ) or 0
-        )
-
-        weather_full_day = bool(
-            weather_result.get(
-                "full_day",
-                False
-            )
-        )
-
-        weather_temperature = (
-            weather_result.get(
-                "weather_temperature"
-            )
-        )
-
-        summer_stop_temp = (
-            weather_result.get(
-                "summer_stop_temp"
-            )
-        )
-
-        summer_stop_active = bool(
-            weather_result.get(
-                "summer_stop_active",
-                False
-            )
-        )
-
-        if weather_available:
-
-            weather_desired_on = bool(
-                weather_result[
-                    "weather_desired_on_now"
-                ]
-            )
-
-            if weather_preview:
-
-                desired_on = (
-                    timer_desired_on
-                )
-
-                decision_source = (
-                    "weather-preview"
-                )
-
-            else:
-
-                desired_on = (
-                    weather_desired_on
-                )
-
-                decision_source = (
-                    "summer-stop"
-                    if summer_stop_active
-                    else "weather"
-                )
-
-        else:
-
-            # Fail safely back to timer.
-            desired_on = (
-                timer_desired_on
-            )
-
-            decision_source = (
-                "weather-unavailable-timer"
-            )
-
-    result["decision"] = {
-        "day": day,
-        "hour": now.hour,
-        "minute": now.minute,
-
-        "timer_on":
-            timer_desired_on,
-
-        "weather_enabled":
-            weather_enabled,
-
-        "weather_available":
-            weather_available,
-
-        "weather_preview":
-            weather_preview,
-
-        "weather_on":
-            weather_desired_on,
-
-        "weather_curve":
-            weather_curve,
-
-        "weather_extension_minutes":
-            weather_extension,
-
-        "weather_before_minutes":
-            weather_before,
-
-        "weather_after_minutes":
-            weather_after,
-
-        "weather_full_day":
-            weather_full_day,
-
-        "weather_temperature":
-            weather_temperature,
-
-        "summer_stop_temp":
-            summer_stop_temp,
-
-        "summer_stop_active":
-            summer_stop_active,
-
-        "final_on":
-            desired_on,
-
-        "source":
-            decision_source
-    }
-
+    result = get_advanced_timer_settings()
+    result["local_time"] = local_now().isoformat()
+    result["timezone"] = get_timezone_name()
+    result["auto_history_status"] = auto_timer_history_summary
+    result["decision"] = get_heating_decision()
+    result["command_status"] = get_burner_command_status()
+    if result["decision"].get("auto_live_status") is not None:
+        result["auto_live_status"] = result["decision"]["auto_live_status"]
     return result
 
 
@@ -10834,9 +10115,17 @@ def set_advanced_timer_enabled(
     enabled: bool = Query(...)
 ):
 
+    if timer_configuration_error:
+        raise HTTPException(status_code=409, detail="Repair/reset the invalid weekly schedule first")
     with advanced_timer_lock:
 
+        current = get_advanced_timer_settings()
+        if enabled and not current["auto_timer_enabled"] and current["selected_plan_id"] is None:
+            raise HTTPException(status_code=409, detail="Choose a saved plan before enabling Advanced Timer")
+
         advanced_timer_settings["enabled"] = enabled
+        if not enabled:
+            advanced_timer_settings["auto_timer_enabled"] = False
 
         # Force evaluation of the current hour when the
         # timer is enabled later.
@@ -10859,6 +10148,8 @@ def set_advanced_timer_test_mode(
     enabled: bool = Query(...)
 ):
 
+    if timer_configuration_error:
+        raise HTTPException(status_code=409, detail="Repair/reset the invalid weekly schedule first")
     with advanced_timer_lock:
 
         advanced_timer_settings["test_mode"] = enabled
@@ -10878,72 +10169,81 @@ def set_advanced_timer_test_mode(
     return get_advanced_timer_settings()
 
 
-@app.post("/api/v1/settings/advanced-timer/hour")
-def set_advanced_timer_hour(
-    day: str = Query(...),
-    hour: int = Query(..., ge=0, le=23),
-    enabled: bool = Query(...)
-):
-
-    day = day.strip().lower()
-
-    if day not in ADVANCED_TIMER_DAYS:
-
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid weekday"
-        )
-
+def timer_plan_operation(operation, plan_id=None, name=None, copy_from=None):
+    global timer_configuration_error
     with advanced_timer_lock:
+        try:
+            candidate = change_plan(get_advanced_timer_settings(), operation, plan_id, name, copy_from)
+            candidate.pop("configuration_error", None)
+            candidate.pop("active_plan_name", None)
+            commit_advanced_timer_settings(candidate)
+            timer_configuration_error = None
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+    db.add_activity("SETTING", "Timer plan", operation + ": " + str(name or plan_id))
+    return get_advanced_timer_api()
 
-        advanced_timer_settings[
-            "schedule"
-        ][day][hour] = enabled
 
-        # Re-evaluate immediately if the changed hour
-        # is the currently active timer slot.
-        advanced_timer_settings["last_slot"] = None
+@app.post("/api/v1/settings/advanced-timer/plans")
+def create_timer_plan(name: str = Query(..., min_length=1, max_length=60), copy_from: str = Query(None)):
+    return timer_plan_operation("create", name=name, copy_from=copy_from)
 
-        save_advanced_timer_settings()
 
-    return get_advanced_timer_settings()
+@app.post("/api/v1/settings/advanced-timer/plans/{plan_id}/name")
+def rename_timer_plan(plan_id: str, name: str = Query(..., min_length=1, max_length=60)):
+    return timer_plan_operation("rename", plan_id, name)
+
+
+@app.delete("/api/v1/settings/advanced-timer/plans/{plan_id}")
+def delete_timer_plan(plan_id: str):
+    return timer_plan_operation("delete", plan_id)
+
+
+@app.post("/api/v1/settings/advanced-timer/plans/{plan_id}/select")
+def select_timer_plan(plan_id: str):
+    return timer_plan_operation("select", plan_id)
+
+
+@app.post("/api/v1/settings/advanced-timer/hour")
+def set_advanced_timer_hour(day: str = Query(...), hour: int = Query(..., ge=0, le=23),
+                            enabled: bool = Query(...), plan_id: str = Query(None)):
+    global timer_configuration_error
+    with advanced_timer_lock:
+        settings = get_advanced_timer_settings()
+        if settings["auto_timer_enabled"] and plan_id is None:
+            raise HTTPException(status_code=409, detail="Choose a named plan to edit while Auto Timer is active")
+        try:
+            candidate = edit_plan(settings, plan_id or settings["selected_plan_id"], day.strip().lower(), hour, enabled)
+            candidate.pop("configuration_error", None); candidate.pop("active_plan_name", None)
+            commit_advanced_timer_settings(candidate)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        timer_configuration_error = None
+    return get_advanced_timer_api()
 
 
 @app.post("/api/v1/settings/advanced-timer/reset")
-def reset_advanced_timer(
-    state: str = Query(...)
-):
-
+def reset_advanced_timer(state: str = Query(...), plan_id: str = Query(None)):
+    global timer_configuration_error
     state = state.strip().lower()
-
     if state not in ("on", "off"):
-
-        raise HTTPException(
-            status_code=400,
-            detail="State must be on or off"
-        )
-
-    value = state == "on"
-
+        raise HTTPException(status_code=400, detail="State must be on or off")
     with advanced_timer_lock:
-
-        advanced_timer_settings["schedule"] = {
-            day: [value] * 24
-            for day in ADVANCED_TIMER_DAYS
-        }
-
-        advanced_timer_settings["last_slot"] = None
-        advanced_timer_settings["last_action"] = None
-
-        save_advanced_timer_settings()
-
-    db.add_activity(
-        "SETTING",
-        "Advanced timer",
-        "All hours set to " + state.upper()
-    )
-
-    return get_advanced_timer_settings()
+        settings = get_advanced_timer_settings()
+        if settings["auto_timer_enabled"] and plan_id is None:
+            raise HTTPException(status_code=409, detail="Choose a named plan to edit while Auto Timer is active")
+        try:
+            candidate = edit_plan(settings, plan_id or settings["selected_plan_id"], reset=state == "on")
+            candidate.pop("configuration_error", None); candidate.pop("active_plan_name", None)
+            commit_advanced_timer_settings(candidate)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        timer_configuration_error = None
+    return get_advanced_timer_api()
 
 
 # ============================================================

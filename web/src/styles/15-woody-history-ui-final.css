@@ -1,0 +1,166 @@
+
+
+/* ----------------------------------------------------------
+   Parameter color selector
+   ---------------------------------------------------------- */
+
+#dashboardParameterList .parameter {
+    display:flex;
+    align-items:center;
+}
+
+#dashboardParameterList .history-color-choice {
+    width:20px !important;
+    height:20px !important;
+    min-width:20px !important;
+
+    padding:0 !important;
+
+    margin-left:7px !important;
+    margin-right:7px !important;
+
+    border:1px solid var(--border) !important;
+    border-radius:4px !important;
+
+
+
+    cursor:pointer;
+}
+
+
+
+
+
+
+
+
+/* ----------------------------------------------------------
+   Bottom controls + legend
+   ---------------------------------------------------------- */
+
+.history-bottom-row {
+    width:100%;
+
+    display:flex;
+    align-items:center;
+
+    gap:18px;
+
+    margin-top:10px;
+    margin-bottom:8px;
+}
+
+
+.history-bottom-controls {
+    flex:0 0 auto;
+
+    display:flex;
+    align-items:center;
+}
+
+
+.history-bottom-controls .button-group {
+    display:flex;
+    align-items:center;
+    gap:6px;
+}
+
+
+.history-external-legend {
+    min-width:0;
+
+    flex:1 1 auto;
+
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+
+    flex-wrap:wrap;
+
+    gap:7px 14px;
+}
+
+
+.history-legend-item {
+    display:inline-flex;
+    align-items:center;
+
+    gap:6px;
+
+    font-size:11px;
+    line-height:1;
+
+    color:var(--muted);
+
+    white-space:nowrap;
+}
+
+
+.history-legend-color {
+    width:18px;
+    height:3px;
+
+    flex:0 0 18px;
+
+    border-radius:3px;
+}
+
+
+/* ----------------------------------------------------------
+   Mobile
+   ---------------------------------------------------------- */
+
+@media (max-width:700px) {
+
+    .history-bottom-row {
+        align-items:flex-start;
+        flex-wrap:wrap;
+
+        gap:9px 12px;
+    }
+
+    .history-external-legend {
+        flex:1 1 100%;
+
+        justify-content:flex-start;
+
+        gap:7px 12px;
+    }
+
+    .history-legend-item {
+        font-size:10px;
+    }
+
+    #dashboardParameterList
+    .history-color-picker {
+        width:18px !important;
+        height:18px !important;
+        min-width:18px !important;
+    }
+}
+
+
+/* Period navigation stays usable beside a wrapping date range on small screens. */
+.history-period-navigation {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) 38px;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+}
+.history-period-navigation .btn {
+    width: 38px;
+    min-width: 38px;
+    height: 36px;
+    padding: 0;
+    font-size: 20px;
+    line-height: 1;
+}
+#historyPeriodLabel {
+    min-width: 0;
+    text-align: center;
+    color: #cbd5e1;
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}

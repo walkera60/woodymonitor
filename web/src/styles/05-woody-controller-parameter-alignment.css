@@ -1,0 +1,159 @@
+
+
+.live-parameter-grid {
+    display: block !important;
+}
+
+.live-parameter-grid .parameter {
+    display: grid !important;
+    grid-template-columns:
+        minmax(180px, 1fr)
+        110px
+        42px
+        68px !important;
+
+    align-items: center !important;
+    column-gap: 8px !important;
+
+    min-height: 42px;
+    padding: 5px 2px !important;
+    border-bottom: 1px solid var(--border);
+}
+
+/* Read-only rows */
+.live-parameter-grid .parameter > .parameter-name {
+    grid-column: 1;
+    align-self: center;
+    margin: 0 !important;
+}
+
+.live-parameter-grid .parameter > strong {
+    grid-column: 2;
+    align-self: center;
+    justify-self: stretch;
+    text-align: right;
+    margin: 0 !important;
+}
+
+.live-parameter-grid .parameter > .parameter-unit {
+    grid-column: 3;
+    align-self: center;
+    margin: 0 !important;
+}
+
+/* Editable row: flatten internal wrappers */
+.live-parameter-grid .parameter[style*="display:block"] > div:first-child,
+.live-parameter-grid .parameter[style*="display:block"] > div:nth-child(2) {
+    display: contents !important;
+}
+
+.live-parameter-grid .parameter[style*="display:block"] .parameter-name {
+    grid-column: 1;
+    align-self: center;
+    margin: 0 !important;
+}
+
+.live-parameter-grid .parameter[style*="display:block"] .controller-setting-input {
+    grid-column: 2;
+    align-self: center;
+    margin: 0 !important;
+}
+
+.live-parameter-grid .parameter[style*="display:block"] .parameter-unit {
+    grid-column: 3;
+    align-self: center;
+    margin: 0 !important;
+}
+
+.live-parameter-grid .parameter[style*="display:block"] .controller-setting-save {
+    grid-column: 4;
+    align-self: center;
+    margin: 0 !important;
+}
+
+/* Input */
+.controller-setting-input {
+    width: 100% !important;
+    height: 34px !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+}
+
+/* Save button */
+.controller-setting-save {
+    width: 68px !important;
+    height: 34px !important;
+    justify-self: end;
+}
+
+/* Hidden normally - only becomes visible on validation/save messages */
+.controller-setting-info {
+    grid-column: 2 / 5;
+    margin: 3px 0 0 0 !important;
+    font-size: 10px !important;
+    line-height: 1.2;
+}
+
+.controller-setting-info:empty {
+    display: none !important;
+}
+
+/* Mobile */
+@media (max-width: 700px) {
+
+    .live-parameter-grid .parameter {
+        grid-template-columns:
+            minmax(115px, 1fr)
+            78px
+            30px
+            54px !important;
+
+        column-gap: 5px !important;
+        min-height: 40px;
+        padding: 4px 0 !important;
+    }
+
+    .controller-setting-input {
+        height: 32px !important;
+        font-size: 12px !important;
+        padding: 4px 5px !important;
+    }
+
+    .controller-setting-save {
+        width: 54px !important;
+        height: 32px !important;
+        min-width: 54px !important;
+        padding: 4px !important;
+        font-size: 11px !important;
+    }
+
+    .parameter-name {
+        font-size: 12px !important;
+        line-height: 1.15;
+    }
+
+    .parameter-unit {
+        font-size: 10px !important;
+    }
+}
+
+/* Very narrow phones */
+@media (max-width: 420px) {
+
+    .live-parameter-grid .parameter {
+        grid-template-columns:
+            minmax(105px, 1fr)
+            70px
+            26px
+            50px !important;
+
+        column-gap: 4px !important;
+    }
+
+    .controller-setting-save {
+        width: 50px !important;
+        min-width: 50px !important;
+        font-size: 10px !important;
+    }
+}
+

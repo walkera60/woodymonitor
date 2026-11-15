@@ -1,0 +1,100 @@
+
+
+.pellet-consumption-mode {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 14px 0;
+}
+
+.pellet-mode-caption {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.pellet-mode-toggle-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    user-select: none;
+}
+
+.pellet-mode-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    transition:
+        color 0.18s ease,
+        opacity 0.18s ease;
+}
+
+.pellet-mode-label.active {
+    color: var(--text);
+    font-weight: 700;
+}
+
+.pellet-mode-toggle {
+    position: relative;
+    width: 52px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: var(--border);
+    cursor: pointer;
+    flex: 0 0 auto;
+    appearance: none;
+    -webkit-appearance: none;
+    touch-action: manipulation;
+    transition:
+        background 0.18s ease;
+}
+
+.pellet-mode-toggle-knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow:
+        0 1px 4px rgba(0, 0, 0, 0.28);
+    transition:
+        transform 0.18s ease;
+    pointer-events: none;
+}
+
+.pellet-mode-toggle.cost
+.pellet-mode-toggle-knob {
+    transform: translateX(24px);
+}
+
+.pellet-mode-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+@media (max-width: 700px) {
+
+    .pellet-consumption-mode {
+        justify-content: flex-end;
+    }
+
+    .pellet-mode-toggle {
+        width: 56px;
+        height: 30px;
+    }
+
+    .pellet-mode-toggle-knob {
+        width: 24px;
+        height: 24px;
+    }
+
+    .pellet-mode-toggle.cost
+    .pellet-mode-toggle-knob {
+        transform: translateX(26px);
+    }
+}
+

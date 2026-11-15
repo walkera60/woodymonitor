@@ -1,0 +1,42 @@
+
+
+
+
+
+/*
+ * Classic / Visual inside System.
+ */
+
+#page-settings
+.woody-system-grid
+#burnerCardDesignSetting {
+    grid-column:1 / -1 !important;
+
+    box-sizing:border-box !important;
+
+    margin:4px 0 0 0 !important;
+
+    padding:12px !important;
+
+    border:1px solid var(--border) !important;
+    border-radius:8px !important;
+
+    background:rgba(255,255,255,.018) !important;
+}
+
+
+@media (max-width:700px) {
+
+    #page-settings
+    .woody-system-grid
+    #burnerCardDesignSetting {
+        grid-column:auto !important;
+
+        width:100% !important;
+
+        margin:0 !important;
+
+        padding:10px 12px !important;
+    }
+}
+

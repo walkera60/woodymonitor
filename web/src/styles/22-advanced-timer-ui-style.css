@@ -1,0 +1,217 @@
+
+
+.advanced-timer-burner-badge {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 8px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: rgba(46,213,115,.14);
+    border: 1px solid rgba(46,213,115,.38);
+    color: #2ed573;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .5px;
+    vertical-align: middle;
+}
+
+.summer-stop-burner-badge {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 8px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: rgba(248,113,113,.14);
+    border: 1px solid rgba(248,113,113,.45);
+    color: #f87171;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .6px;
+    vertical-align: middle;
+}
+
+.advanced-timer-card {
+    grid-column: 1 / -1;
+}
+
+.advanced-timer-top {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+    margin-bottom: 14px;
+}
+
+.advanced-timer-master {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.advanced-timer-master input {
+    width: 20px;
+    height: 20px;
+}
+
+.advanced-timer-master-label {
+    font-weight: 700;
+}
+
+.advanced-timer-state {
+    font-size: 12px;
+    font-weight: 750;
+    padding: 5px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+}
+
+.advanced-timer-state.on {
+    color: #2ed573;
+    border-color: rgba(46,213,115,.4);
+    background: rgba(46,213,115,.1);
+}
+
+.advanced-timer-state.off {
+    color: var(--muted);
+}
+
+.advanced-timer-current {
+    color: var(--muted);
+    font-size: 12px;
+    margin-left: auto;
+}
+
+.advanced-timer-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.advanced-timer-mobile-day {
+    display: none;
+    margin-bottom: 12px;
+}
+
+.advanced-timer-mobile-day select {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #202934;
+    color: var(--text);
+    font-size: 16px;
+}
+
+.advanced-timer-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.advanced-timer-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.advanced-timer-table th,
+.advanced-timer-table td {
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding: 4px;
+    text-align: center;
+}
+
+.advanced-timer-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.advanced-timer-table th:last-child,
+.advanced-timer-table td:last-child {
+    border-right: 0;
+}
+
+.advanced-timer-table th {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 8px 4px;
+}
+
+.advanced-timer-hour {
+    width: 68px;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.advanced-timer-cell {
+    width: 100%;
+    min-height: 34px;
+    padding: 7px 3px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.advanced-timer-cell.on {
+    color: #2ed573;
+    background: rgba(46,213,115,.13);
+    border-color: rgba(46,213,115,.25);
+}
+
+.advanced-timer-cell.off {
+    color: #ff6b6b;
+    background: rgba(255,91,91,.12);
+    border-color: rgba(255,91,91,.22);
+}
+
+.advanced-timer-cell.current {
+    outline: 2px solid #fbbf24;
+    outline-offset: -2px;
+}
+
+.advanced-timer-cell:disabled {
+    opacity: .55;
+    cursor: wait;
+}
+
+@media (max-width:760px) {
+
+    .advanced-timer-current {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .advanced-timer-mobile-day {
+        display: block;
+    }
+
+    .advanced-timer-table {
+        min-width: 0;
+    }
+
+    .advanced-timer-table th.day-column,
+    .advanced-timer-table td.day-column {
+        display: none;
+    }
+
+    .advanced-timer-table th.day-column.mobile-selected,
+    .advanced-timer-table td.day-column.mobile-selected {
+        display: table-cell;
+    }
+
+    .advanced-timer-hour {
+        width: 82px;
+    }
+
+    .advanced-timer-cell {
+        min-height: 42px;
+        font-size: 12px;
+    }
+}
+

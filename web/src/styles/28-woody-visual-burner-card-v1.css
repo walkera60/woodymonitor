@@ -1,0 +1,391 @@
+
+
+/* ============================================================
+   VISUAL BURNER V2
+   Same image coordinates on desktop and mobile.
+   ============================================================ */
+
+.burner-card-mode-body {
+    width:100%;
+}
+
+.burner-visual-v2 {
+    width:100%;
+    margin-top:8px;
+}
+
+/*
+ * The image itself is the coordinate system.
+ * Every live value below uses percentages of the image.
+ */
+.burner-plant-stage {
+    position:relative;
+    display:block;
+    width:100%;
+    max-width:100%;
+    margin:0 auto;
+    line-height:1;
+    overflow:visible;
+}
+
+.burner-plant-image {
+    display:block;
+    width:100%;
+    height:auto;
+    max-width:none;
+    object-fit:contain;
+    user-select:none;
+    -webkit-user-drag:none;
+}
+
+
+/* ============================================================
+   LIVE VALUES
+   ============================================================ */
+
+.plant-reading {
+    position:absolute;
+    z-index:5;
+
+    color:#fff;
+
+    font-size:clamp(11px, 1.20vw, 17px);
+    font-weight:800;
+    line-height:1;
+
+    white-space:nowrap;
+    pointer-events:none;
+
+    text-shadow:
+        0 1px 2px rgba(0,0,0,1),
+        0 0 3px rgba(0,0,0,1),
+        0 0 6px rgba(0,0,0,.95);
+}
+
+.plant-reading small {
+    font-size:.60em;
+    font-weight:800;
+    margin-left:1px;
+}
+
+
+/* ============================================================
+   EXACT POSITIONS ON 835 x 471 IMAGE
+
+   Reference:
+   radiator       upper left
+   hot water      on white tank
+   flow           pump
+   return         lower pipe
+   boiler         red boiler panel
+   flue           chimney
+   chute/light    burner
+   silo           pellet window
+   outside        upper right
+   ============================================================ */
+
+
+/* Heating / radiator temperature */
+.plant-radiator {
+    left:8.0%;
+    top:22.0%;
+}
+
+
+/* Hot water tank */
+.plant-hotwater {
+    left:5.2%;
+    top:61.0%;
+
+    color:#fff;
+
+    text-shadow:
+        0 1px 2px #000,
+        0 0 4px #000,
+        0 0 7px #000;
+}
+
+
+/* Return pipe */
+.plant-return {
+    left:22.0%;
+    top:85.0%;
+}
+
+
+/* Pump / flow */
+.plant-flow {
+    left:31.5%;
+    top:50.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Boiler temperature */
+.plant-boiler-temp {
+    left:50.8%;
+    top:51.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Burner power % */
+.plant-power {
+    left:50.8%;
+    top:61.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Burner power kW */
+.plant-power-kw {
+    left:50.8%;
+    top:71.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Flue / chimney */
+.plant-flue {
+    left:50.8%;
+    top:24.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Chute */
+.plant-chute {
+    left:65.0%;
+    top:58.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Flame/light */
+.plant-light {
+    left:65.0%;
+    top:68.0%;
+
+    transform:translateX(-50%);
+}
+
+
+/* Pellet kg */
+.plant-silo-kg {
+    left:87.0%;
+    top:48.0%;
+
+    transform:translate(-50%, -50%);
+
+    font-size:clamp(11px, 1.25vw, 18px);
+}
+
+
+/* Pellet percentage */
+.plant-silo-percent {
+    left:87.0%;
+    top:57.0%;
+
+    transform:translate(-50%, -50%);
+
+    font-size:clamp(11px, 1.20vw, 17px);
+}
+
+
+/* ============================================================
+   PELLET FORECAST
+   ============================================================ */
+
+.silo-modern-body {
+    display:block !important;
+}
+
+.silo-forecast-panel {
+    width:100% !important;
+    max-width:none !important;
+    flex:1 1 100% !important;
+}
+
+
+/* ============================================================
+   SETTINGS BUTTONS
+   ============================================================ */
+
+.burner-design-buttons {
+    flex:0 0 auto;
+}
+
+.burner-design-buttons .btn.active {
+    border-color:var(--green);
+    color:var(--green);
+    box-shadow:0 0 0 1px var(--green) inset;
+}
+
+
+/* ============================================================
+   NEW START / STOP CONTROL
+   ============================================================ */
+
+
+
+
+/*
+ * Round illuminated power button.
+ * Existing onclick and START/STOP logic are unchanged.
+ */
+
+
+
+/* Power symbol */
+
+
+
+/* Vertical part of power symbol */
+
+
+
+
+
+
+
+
+/* Burner stopped -> green START button */
+
+
+
+/* Burner running -> red STOP button */
+
+
+
+/*
+ * START / STOP text remains the existing burnerControlLabel.
+ */
+
+
+
+/* ============================================================
+   TOP CONTROL BAR
+   ============================================================ */
+
+/*
+ * Critical rule:
+ * header NEVER moves underneath the visual image.
+ */
+
+
+
+
+
+
+
+/* ============================================================
+   MOBILE
+   ============================================================ */
+
+@media (max-width:700px) {
+
+    /*
+     * Keep header above image.
+     * It may wrap internally, but never goes below the image.
+     */
+    
+
+    
+
+    
+
+    
+
+
+    /*
+     * Keep visual image directly BELOW the controls.
+     */
+    .burner-visual-v2 {
+        clear:both;
+
+        margin-top:4px !important;
+
+        margin-left:-8px;
+        margin-right:-8px;
+
+        width:calc(100% + 16px);
+    }
+
+    .burner-plant-stage {
+        width:100%;
+        margin:0 auto;
+    }
+
+    .burner-plant-image {
+        width:100%;
+        height:auto;
+    }
+
+
+    /*
+     * Important:
+     * positions are NOT changed on mobile.
+     * Only font size scales.
+     */
+    .plant-reading {
+        font-size:clamp(8px, 3.0vw, 13px);
+        letter-spacing:-.025em;
+    }
+
+    .plant-reading small {
+        font-size:.57em;
+        margin-left:0;
+    }
+
+    .plant-silo-kg,
+    .plant-silo-percent {
+        font-size:clamp(8px, 3.0vw, 13px);
+    }
+
+
+    /* Larger touch target */
+    
+
+    
+
+
+    /* Settings selector */
+    .burner-design-buttons {
+        display:flex;
+        flex-direction:column;
+        gap:5px;
+    }
+
+    .burner-design-buttons .btn {
+        min-width:72px;
+        padding:6px 9px;
+    }
+}
+
+
+/* Narrow phones */
+@media (max-width:420px) {
+
+    .burner-visual-v2 {
+        margin-left:-10px;
+        margin-right:-10px;
+
+        width:calc(100% + 20px);
+    }
+
+    .plant-reading {
+        font-size:clamp(7px, 2.9vw, 12px);
+    }
+
+    .plant-silo-kg,
+    .plant-silo-percent {
+        font-size:clamp(7px, 2.9vw, 12px);
+    }
+}
+
