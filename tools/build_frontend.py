@@ -49,8 +49,10 @@ def main():
         return
     if not args.write:
         raise SystemExit('Frontend needs building: run python tools/build_frontend.py --write')
-    from backup_rotation import create_backup
-    backup = create_backup(ROOT, kind='prechange', pinned=False)
+    backup = None
+    if (ROOT / 'data/woody.db').is_file():
+        from backup_rotation import create_backup
+        backup = create_backup(ROOT, kind='prechange', pinned=False)
     mode = output.stat().st_mode & 0o777 if output.exists() else 0o644
     with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
         temporary.write(built)
@@ -60,7 +62,7 @@ def main():
         os.replace(temporary_path, output)
     finally:
         temporary_path.unlink(missing_ok=True)
-    print('Built frontend. Backup: ' + str(backup))
+    print('Built frontend.' + (' Pre-change backup: ' + str(backup) if backup else ''))
 
 
 if __name__ == '__main__':

@@ -26,8 +26,13 @@
 6. Open `http://<device-address>:8080`. Set local silo capacity, pellet price,
    and other preferences in Settings.
 
-The installer creates/enables a systemd service and daily backup timer. It does
-not start the application until you explicitly run the start command above.
+The installer creates/enables the Woody Monitor systemd service and daily backup timer.
+It does not start the application until you explicitly run the start command above.
+The scheduled job stores restricted archives in `backups/managed/`, retains seven daily
+and four weekly restore points plus pinned pre-change archives, and validates the
+archive stream and SQLite quick check before recording success. On existing devices,
+inspect `crontab -l` and `systemctl list-timers` because schedules can differ; the
+inspected production installation runs the rotation script daily at 03:17 local time.
 
 ## Upgrade
 
@@ -65,6 +70,8 @@ the service and check logs. This restores the SQLite history, learned/runtime
 state, and user settings present in that archive. The USB adapter path and
 network address may need adjustment for new hardware.
 
-The repository itself contains source, installation logic, dependencies and
-generic defaults. Local `.env`, SQLite history, learned values, credentials, and
-user settings are separately exported private data.
+The repository contains source, installation logic, dependencies and generic defaults.
+SQLite history, learned values, credentials, calibration, silo settings, and other local
+preferences come from the separate private backup. The Home Assistant integration's
+forecast model and Recorder history live in Home Assistant and require a separate HA
+backup; they are not included in Woody Monitor archives.

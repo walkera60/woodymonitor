@@ -6,6 +6,29 @@
 
 <title>Woody Monitor</title>
 
+<script>(function restoreWoodyBrowserSettingsOnce() {
+    const marker = "woodyBackupSettingsGeneration";
+    fetch("/api/v1/system/backup/browser-settings", {cache: "no-store"})
+        .then(response => response.status === 404 ? null : response.ok ? response.json() : null)
+        .then(payload => {
+            if (!payload || !payload.generation || !payload.values ||
+                    localStorage.getItem(marker) === payload.generation) return;
+            let imported = 0;
+            for (const [key, value] of Object.entries(payload.values)) {
+                if (/^woody[A-Za-z0-9:._-]{0,96}$/.test(key) &&
+                        !/(token|password|secret|auth|api.?key)/i.test(key) &&
+                        typeof value === "string" && value.length <= 8192) {
+                    localStorage.setItem(key, value);
+                    imported += 1;
+                }
+            }
+            localStorage.setItem(marker, payload.generation);
+            if (imported) window.setTimeout(() => window.location.reload(), 1200);
+        })
+        .catch(() => {});
+})();
+</script>
+
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
@@ -8956,8 +8979,22 @@ input[type="datetime-local"]#historyTil {
                         <div id="backupStatus"
                              class="card-subtitle woody-operation-status"
                              style="margin-top:4px;">
-                            Sensitive credentials are not included
+                            Backup includes private local settings and credentials. Keep the downloaded file secure; never upload it to GitHub.
                         </div>
+                        <div id="backupArchiveStatus" class="card-subtitle" style="margin-top:10px;line-height:1.55;">
+                            <div>Last manual backup: <span id="backupManualLast">--</span></div>
+                            <div>Last automatic backup: <span id="backupAutoLast">--</span></div>
+                            <div>Last external backup: <span id="backupExternalLast">Not configured</span></div>
+                            <div>Next automatic backup: <span id="backupNextRun">--</span></div>
+                            <div>Latest backup size: <span id="backupLatestSize">--</span></div>
+                            <div>Stored backups: <span id="backupArchiveCount">--</span></div>
+                            <div>Backup storage: <span id="backupStorageUsed">--</span></div>
+                            <div>Location: <span id="backupLocalPath">--</span></div>
+                            <div>Integrity: <span id="backupIntegrity">--</span></div>
+                            <div id="backupLatestError" hidden></div>
+                        </div>
+                        <iframe id="woodyBackupDownloadFrame" name="woodyBackupDownloadFrame"
+                                title="Woody Monitor backup download" hidden></iframe>
                     </div>
 
                     <button
@@ -25182,107 +25219,93 @@ async function clearActivityLog() {
 
 
 async function downloadWoodyBackup() {
+    const button = document.getElementById("downloadBackupButton");
+    const status = document.getElementById("backupStatus");
+    if (!button || !status || button.disabled) return;
 
-    const button = document.getElementById(
-        "downloadBackupButton"
-    );
-
-    const status = document.getElementById(
-        "backupStatus"
-    );
-
-    if (!button || !status) {
+    const started = Date.now();
+    const settings = {};
+    try {
+        for (let index = 0; index < localStorage.length; index += 1) {
+            const key = localStorage.key(index);
+            if (!key || !/^woody[A-Za-z0-9:._-]{0,96}$/.test(key) ||
+                    /(token|password|secret|auth|api.?key)/i.test(key)) continue;
+            const value = localStorage.getItem(key);
+            if (value !== null && value.length <= 8192) settings[key] = value;
+        }
+    } catch (error) {
+        status.textContent = "Could not read local display settings: " + error.message;
         return;
     }
 
-    const originalText = button.textContent;
-
     button.disabled = true;
+    const originalText = button.textContent;
     button.textContent = "Creating backup...";
+    status.textContent = "Creating and validating a consistent backup. The browser will stream the private archive directly to disk.";
 
-    status.textContent =
-        "Creating a consistent database backup. This may take about 30 seconds.";
+    let iframe = document.getElementById("woodyBackupDownloadFrame");
+    if (!iframe) {
+        iframe = document.createElement("iframe");
+        iframe.id = "woodyBackupDownloadFrame";
+        iframe.name = "woodyBackupDownloadFrame";
+        iframe.hidden = true;
+        document.body.appendChild(iframe);
+    }
 
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = API + "/system/backup";
+    form.target = iframe.name;
+    form.enctype = "application/x-www-form-urlencoded";
+    const field = document.createElement("input");
+    field.type = "hidden";
+    field.name = "browser_settings";
+    field.value = JSON.stringify(settings);
+    form.appendChild(field);
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
+
+    const deadline = Date.now() + 5 * 60 * 1000;
+    let finished = false;
     try {
-
-        const response = await fetch(
-            API + "/system/backup"
-        );
-
-        if (!response.ok) {
-
-            let message = "Backup failed";
-
-            try {
-                const data = await response.json();
-                message = data.detail || message;
-            } catch (_) {
+        while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 2500));
+            const response = await fetch("/api/v1/system/info", {cache: "no-store"});
+            if (!response.ok) continue;
+            const info = await response.json();
+            const backup = info.backup || {};
+            renderBackupHealth(backup);
+            const attempt = Date.parse(backup.last_manual_attempt_at || "");
+            if (attempt < started - 1000) continue;
+            if (backup.manual_status === "running") continue;
+            if (backup.manual_status === "error") {
+                status.textContent = "Backup failed: " + (backup.manual_error || "Check the backup status details.");
+                finished = true;
+                break;
             }
-
-            throw new Error(message);
-        }
-
-        const blob = await response.blob();
-
-        let filename =
-            "woody-monitor-backup.zip";
-
-        const disposition =
-            response.headers.get(
-                "content-disposition"
-            );
-
-        if (disposition) {
-
-            const match = disposition.match(
-                /filename="?([^";]+)"?/i
-            );
-
-            if (match && match[1]) {
-                filename = match[1];
+            if (backup.manual_status === "success") {
+                status.textContent = "Backup created and validated. It includes private credentials; keep the file secure.";
+                try {
+                    const settingsResponse = await fetch("/api/v1/system/backup/browser-settings", {cache: "no-store"});
+                    if (settingsResponse.ok) {
+                        const saved = await settingsResponse.json();
+                        if (saved.generation) localStorage.setItem("woodyBackupSettingsGeneration", saved.generation);
+                    }
+                } catch (_) {}
+                finished = true;
+                break;
             }
         }
-
-        const url =
-            URL.createObjectURL(blob);
-
-        const link =
-            document.createElement("a");
-
-        link.href = url;
-        link.download = filename;
-
-        document.body.appendChild(link);
-
-        link.click();
-        link.remove();
-
-        setTimeout(
-            () => URL.revokeObjectURL(url),
-            1000
-        );
-
-        status.textContent =
-            "Backup created successfully. Sensitive credentials were not included.";
-
+        if (!finished) status.textContent = "Backup request timed out. Check Backup & restore status before retrying.";
     } catch (error) {
-
-        console.error(
-            "Woody Monitor backup failed:",
-            error
-        );
-
-        status.textContent =
-            "Backup failed: " +
-            error.message;
-
+        status.textContent = "Could not refresh backup status: " + error.message;
     } finally {
-
         button.disabled = false;
         button.textContent = originalText;
+        await loadSystemInfo();
     }
 }
-
 
 
 let selectedRestoreBackupFile = null;
@@ -28066,22 +28089,24 @@ function renderBackupHealth(backup, requestFailed = false) {
     const output = document.getElementById("systemBackupStatus");
     if (!output) return;
     const state = requestFailed ? "unavailable" : backup?.state || "pending";
-    const labels = {
-        healthy: "Healthy", running: "Backup in progress", error: "Backup error",
-        overdue: "Daily backup overdue", not_run: "Daily backup has not run yet",
-        unavailable: "Backup status unavailable", pending: "Awaiting service update"
-    };
+    const labels = { healthy: "Healthy", running: "Backup in progress", error: "Backup error", overdue: "Daily backup overdue", not_run: "Daily backup has not run yet", unavailable: "Backup status unavailable", pending: "Awaiting service update" };
     output.dataset.state = state;
     document.getElementById("systemBackupState").textContent = labels[state] || "Backup status unavailable";
-    const last = document.getElementById("systemBackupLast");
-    const daily = document.getElementById("systemBackupDaily");
+    const set = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value === null || value === undefined || value === "" ? "--" : value; };
+    const time = value => value ? formatSystemBootTime(value) : "Not available";
+    const bytes = value => Number.isFinite(Number(value)) ? (Number(value) / 1048576).toFixed(1) + " MiB" : "--";
     if (backup) {
-        last.textContent = backup.last_success_at ? formatSystemBootTime(backup.last_success_at) : "Not available";
-        daily.textContent = backup.last_daily_success_at ? formatSystemBootTime(backup.last_daily_success_at) : "Not available";
+        set("systemBackupLast", time(backup.last_success_at)); set("systemBackupDaily", time(backup.last_daily_success_at));
+        set("backupManualLast", time(backup.last_manual_success_at)); set("backupAutoLast", time(backup.last_daily_success_at));
+        set("backupExternalLast", backup.last_external_success_at ? time(backup.last_external_success_at) : (backup.external_status || "Not configured"));
+        set("backupNextRun", time(backup.next_daily_at)); set("backupLatestSize", bytes(backup.latest_backup_size_bytes || backup.last_manual_size_bytes));
+        set("backupArchiveCount", backup.backup_count ?? "--"); set("backupStorageUsed", bytes(backup.backup_bytes));
+        set("backupLocalPath", backup.backup_location || "--"); set("backupIntegrity", backup.integrity_status || "Not verified");
+        const external = document.getElementById("backupExternalLast");
+        if (external && backup.external_location && !backup.last_external_success_at) external.textContent = "Configured: " + backup.external_location + " (" + (backup.external_status || "unknown") + ")";
     }
-    const detail = document.getElementById("systemBackupDetails");
-    detail.textContent = requestFailed ? "Could not refresh backup status." : backup?.error || "";
-    detail.hidden = !detail.textContent;
+    const message = requestFailed ? "Could not refresh backup status." : (backup?.error || "");
+    for (const id of ["systemBackupDetails", "backupLatestError"]) { const detail = document.getElementById(id); if (detail) { detail.textContent = message; detail.hidden = !message; } }
 }
 
 async function loadSystemInfo() {

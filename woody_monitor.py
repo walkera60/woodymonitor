@@ -15,11 +15,16 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
-APP_VERSION = "1.2"
+APP_VERSION = "1.0.1"
 
-from fastapi import FastAPI, Query, HTTPException, Request, UploadFile, File
+from fastapi import FastAPI, Query, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse
-from maintenance_status import get_backup_status, get_maintenance_status, disk_status
+from maintenance_status import (get_backup_status, get_maintenance_status, disk_status,
+                                 record_manual_backup_started, record_manual_backup_finished)
+from backup_support import (BackupBusyError, BackupSpaceError, cleanup_backup_workspace,
+                            create_backup_workspace, create_manual_backup,
+                            read_restored_browser_settings, validate_backup_archive,
+                            validate_browser_settings)
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 import uvicorn
@@ -5325,6 +5330,16 @@ RESTORE_MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 RESTORE_MAX_DATABASE_BYTES = 1024 * 1024 * 1024
 
 
+def _backup_member_stage_path(staging_dir, name):
+    if name == "woody.db":
+        return staging_dir / "woody.db"
+    if name == ".env":
+        return staging_dir / ".env"
+    if name.startswith("data/"):
+        return staging_dir / "data" / name[5:]
+    return staging_dir / "data" / name
+
+
 @app.post("/api/v1/system/restore/validate")
 async def validate_woody_monitor_restore(
     backup: UploadFile = File(...)
@@ -5342,9 +5357,7 @@ async def validate_woody_monitor_restore(
             detail="Backup file must be a ZIP file"
         )
 
-    restore_dir = Path(tempfile.mkdtemp(
-        prefix="woody-monitor-restore-validation-"
-    ))
+    restore_dir = create_backup_workspace(BASE_DIR, ".restore-validation-")
 
     archive_path = restore_dir / "backup.zip"
     extracted_db = restore_dir / "woody.db"
@@ -5381,6 +5394,13 @@ async def validate_woody_monitor_restore(
                 status_code=400,
                 detail="Backup file is empty"
             )
+        os.chmod(archive_path, 0o600)
+        try:
+            manifest, validated_names, validated_db_info = validate_backup_archive(
+                archive_path, RESTORE_MAX_DATABASE_BYTES
+            )
+        except (ValueError, OSError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Backup validation failed: {exc}")
 
         # ----------------------------------------------------
         # Open ZIP and validate structure
@@ -5408,15 +5428,13 @@ async def validate_woody_monitor_restore(
                 )
 
             allowed_files = {
-                "woody.db",
-                "backup_manifest.json",
-                *BACKUP_CONFIG_FILES,
+                "woody.db", "backup_manifest.json", ".env", *BACKUP_CONFIG_FILES,
             }
-
             unexpected = sorted(
-                name
-                for name in names
+                name for name in names
                 if name not in allowed_files
+                and not (name.startswith("data/") and "/" not in name[5:]
+                         and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", name[5:]))
             )
 
             if unexpected:
@@ -5483,7 +5501,7 @@ async def validate_woody_monitor_restore(
                     detail="Not a Woody Monitor backup"
                 )
 
-            if manifest.get("format_version") != 1:
+            if manifest.get("format_version") not in {1, 2}:
                 raise HTTPException(
                     status_code=400,
                     detail="Unsupported backup format version"
@@ -5511,6 +5529,12 @@ async def validate_woody_monitor_restore(
                 raise HTTPException(
                     status_code=413,
                     detail="Backup database is too large"
+                )
+            required_bytes = total_size + db_info.file_size + 64 * 1024 * 1024
+            if shutil.disk_usage(restore_dir).free < required_bytes:
+                raise HTTPException(
+                    status_code=507,
+                    detail="Not enough free space to validate this backup. No active files were changed."
                 )
 
             # ------------------------------------------------
@@ -5605,27 +5629,13 @@ async def validate_woody_monitor_restore(
             # ------------------------------------------------
 
             config_files = []
-
-            for config_name in BACKUP_CONFIG_FILES:
-
-                if config_name not in names:
+            for config_name in sorted(names):
+                if not (config_name.endswith(".json") and config_name != "manifest.json" and (config_name.startswith("data/") or config_name == "browser_settings.json")):
                     continue
-
                 try:
-                    json.loads(
-                        archive.read(
-                            config_name
-                        ).decode("utf-8")
-                    )
+                    json.loads(archive.read(config_name).decode("utf-8"))
                 except Exception:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "Invalid JSON configuration file: " +
-                            config_name
-                        )
-                    )
-
+                    raise HTTPException(status_code=400, detail="Invalid JSON configuration file: " + config_name)
                 config_files.append(config_name)
 
         return {
@@ -5638,7 +5648,8 @@ async def validate_woody_monitor_restore(
             ),
             "created": manifest.get("created"),
             "config_files": config_files,
-            "credentials_included": False,
+            "credentials_included": bool(manifest.get("credentials_included", False)),
+            "browser_settings_included": "browser_settings.json" in names,
             "message": (
                 "Backup is valid. No files have been restored."
             )
@@ -5689,151 +5700,101 @@ def cleanup_woody_backup_directory(path):
         )
 
 
-@app.get("/api/v1/system/backup")
-def download_woody_monitor_backup():
-    """
-    Create a consistent Woody Monitor backup.
-
-    Sensitive files such as .env and home_assistant.json are
-    deliberately excluded.
-    """
-
-    source_db = BASE_DIR / "data" / "woody.db"
-
-    if not source_db.exists():
-        raise HTTPException(
-            status_code=500,
-            detail="Woody Monitor database not found"
+def _backup_failure(exc):
+    if isinstance(exc, BackupBusyError):
+        return HTTPException(
+            status_code=409,
+            detail="Another backup is already running. No files were changed; try again shortly."
         )
+    if isinstance(exc, BackupSpaceError):
+        required = (exc.required_bytes + 1024 * 1024 - 1) // (1024 * 1024)
+        available = exc.available_bytes // (1024 * 1024)
+        return HTTPException(
+            status_code=507,
+            detail=(f"Manual backup needs about {required} MiB free in local backup storage; "
+                    f"{available} MiB is available. Existing backups and the database were left unchanged.")
+        )
+    if isinstance(exc, sqlite3.Error):
+        code = getattr(exc, "sqlite_errorcode", None)
+        if code is not None and code & 0xFF == sqlite3.SQLITE_FULL:
+            return HTTPException(
+                status_code=507,
+                detail="SQLite ran out of space in local backup storage. The database and existing backups were left unchanged."
+            )
+        return HTTPException(
+            status_code=500,
+            detail="SQLite could not create a consistent snapshot. Existing data was left unchanged."
+        )
+    if isinstance(exc, PermissionError):
+        return HTTPException(
+            status_code=500,
+            detail="The local backup area is not writable by Woody Monitor."
+        )
+    return HTTPException(
+        status_code=500,
+        detail="Could not create a valid backup. Temporary files were removed and existing backups were left unchanged."
+    )
 
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
 
-    backup_dir = Path(tempfile.mkdtemp(
-        prefix="woody-monitor-backup-"
-    ))
-
-    backup_db = backup_dir / "woody.db"
-
+def _create_manual_backup_response(browser_settings=None):
+    workspace = None
+    response_created = False
     try:
-        # SQLite's backup API creates a transactionally
-        # consistent copy while Woody Monitor remains online.
-        source = sqlite3.connect(
-            str(source_db),
-            timeout=30
-        )
-
-        destination = sqlite3.connect(
-            str(backup_db)
-        )
-
-        try:
-            source.backup(destination)
-        finally:
-            destination.close()
-            source.close()
-
-        # Verify the copied database before packaging it.
-        verify = sqlite3.connect(str(backup_db))
-
-        try:
-            result = verify.execute(
-                "PRAGMA integrity_check"
-            ).fetchone()
-
-            if not result or result[0] != "ok":
-                raise RuntimeError(
-                    "Database integrity check failed"
-                )
-
-        finally:
-            verify.close()
-
-        manifest = {
-            "format": "woody-monitor-backup",
-            "format_version": 1,
-            "application": "Woody Monitor",
-            "application_version": APP_VERSION,
-            "created": datetime.now(timezone.utc).isoformat(),
-            "database": "woody.db",
-            "credentials_included": False,
-            "excluded_sensitive_files": [
-                ".env",
-                "home_assistant.json"
-            ]
-        }
-
-        manifest_path = backup_dir / "backup_manifest.json"
-
-        with manifest_path.open(
-            "w",
-            encoding="utf-8"
-        ) as f:
-            json.dump(
-                manifest,
-                f,
-                indent=2
-            )
-
-        archive_path = (
-            backup_dir /
-            f"woody-monitor-backup-{timestamp}.zip"
-        )
-
-        with zipfile.ZipFile(
-            archive_path,
-            "w",
-            compression=zipfile.ZIP_DEFLATED,
-            compresslevel=6
-        ) as archive:
-
-            archive.write(
-                backup_db,
-                arcname="woody.db"
-            )
-
-            archive.write(
-                manifest_path,
-                arcname="backup_manifest.json"
-            )
-
-            for filename in BACKUP_CONFIG_FILES:
-
-                config_path = BASE_DIR / "data" / filename
-
-                if config_path.exists():
-                    archive.write(
-                        config_path,
-                        arcname=filename
-                    )
-
+        record_manual_backup_started(BASE_DIR)
+        result = create_manual_backup(BASE_DIR, APP_VERSION, browser_settings)
+        workspace = result.workspace
+        record_manual_backup_finished(BASE_DIR, size_bytes=result.archive_bytes)
         logger.info(
-            "Woody Monitor backup created: %s",
-            archive_path.name
+            "Manual backup validated: bytes=%s database_bytes=%s credentials_included=%s",
+            result.archive_bytes, result.database_bytes, result.credentials_included
         )
-
-        return FileResponse(
-            str(archive_path),
+        response = FileResponse(
+            str(result.archive),
             media_type="application/zip",
-            filename=archive_path.name,
-            background=BackgroundTask(
-                cleanup_woody_backup_directory,
-                backup_dir
-            )
+            filename=result.archive.name,
+            background=BackgroundTask(cleanup_backup_workspace, result.workspace)
         )
-
-    except HTTPException:
-        raise
-
+        response_created = True
+        return response
     except Exception as exc:
+        try:
+            record_manual_backup_finished(BASE_DIR, error=exc)
+        except Exception:
+            logger.exception("Could not record manual backup failure status")
+        logger.exception("Could not create Woody Monitor backup")
+        raise _backup_failure(exc)
+    finally:
+        if workspace is not None and not response_created:
+            cleanup_backup_workspace(workspace)
 
-        logger.exception(
-            "Could not create Woody Monitor backup"
-        )
 
+@app.get("/api/v1/system/backup")
+def download_woody_monitor_backup_legacy():
+    """Compatibility endpoint; use the browser form for a display-settings snapshot."""
+    return _create_manual_backup_response()
+
+
+@app.post("/api/v1/system/backup")
+def download_woody_monitor_backup(browser_settings: str = Form(default="{}")):
+    """Create and stream a complete private backup without buffering it in RAM."""
+    try:
+        parsed = json.loads(browser_settings)
+        safe_settings = validate_browser_settings(parsed)
+    except (ValueError, TypeError):
         raise HTTPException(
-            status_code=500,
-            detail=f"Could not create backup: {exc}"
+            status_code=400,
+            detail="Browser display settings are invalid or too large."
         )
+    return _create_manual_backup_response(safe_settings)
+
+
+@app.get("/api/v1/system/backup/browser-settings")
+def get_restored_browser_settings():
+    """Serve the one-time browser preference snapshot from a restored backup."""
+    restored = read_restored_browser_settings(BASE_DIR)
+    if restored is None:
+        raise HTTPException(status_code=404, detail="No restored browser settings are available.")
+    return restored
 
 
 
@@ -5863,9 +5824,7 @@ async def restore_woody_monitor_backup(
 
     data_dir = BASE_DIR / "data"
 
-    restore_dir = Path(tempfile.mkdtemp(
-        prefix="woody-monitor-restore-"
-    ))
+    restore_dir = create_backup_workspace(BASE_DIR, ".restore-")
 
     archive_path = restore_dir / "backup.zip"
     staging_dir = restore_dir / "staging"
@@ -5924,6 +5883,13 @@ async def restore_woody_monitor_backup(
                 status_code=400,
                 detail="Backup file is empty"
             )
+        os.chmod(archive_path, 0o600)
+        try:
+            manifest, validated_names, validated_db_info = validate_backup_archive(
+                archive_path, RESTORE_MAX_DATABASE_BYTES
+            )
+        except (ValueError, OSError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Backup validation failed: {exc}")
 
         # ----------------------------------------------------
         # Validate ZIP
@@ -5951,15 +5917,13 @@ async def restore_woody_monitor_backup(
                 )
 
             allowed_files = {
-                "woody.db",
-                "backup_manifest.json",
-                *BACKUP_CONFIG_FILES,
+                "woody.db", "backup_manifest.json", ".env", *BACKUP_CONFIG_FILES,
             }
-
             unexpected = sorted(
-                name
-                for name in names
+                name for name in names
                 if name not in allowed_files
+                and not (name.startswith("data/") and "/" not in name[5:]
+                         and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", name[5:]))
             )
 
             if unexpected:
@@ -6024,7 +5988,7 @@ async def restore_woody_monitor_backup(
                     detail="Not a Woody Monitor backup"
                 )
 
-            if manifest.get("format_version") != 1:
+            if manifest.get("format_version") not in {1, 2}:
                 raise HTTPException(
                     status_code=400,
                     detail="Unsupported backup format version"
@@ -6041,14 +6005,16 @@ async def restore_woody_monitor_backup(
             # ------------------------------------------------
 
             files_to_restore = [
-                "woody.db"
+                name for name in names
+                if name not in {"backup_manifest.json"}
             ]
-
-            files_to_restore.extend(
-                name
-                for name in BACKUP_CONFIG_FILES
-                if name in names
-            )
+            current_db_size = (data_dir / "woody.db").stat().st_size if (data_dir / "woody.db").is_file() else 0
+            required_bytes = total_size + 3 * db_info.file_size + current_db_size + 64 * 1024 * 1024
+            if shutil.disk_usage(restore_dir).free < required_bytes:
+                raise HTTPException(
+                    status_code=507,
+                    detail="Not enough free space for staging and an emergency copy. Existing files were not changed."
+                )
 
             for name in files_to_restore:
 
@@ -6063,10 +6029,8 @@ async def restore_woody_monitor_backup(
                         detail="Backup database is too large"
                     )
 
-                destination = (
-                    staging_dir /
-                    name
-                )
+                destination = _backup_member_stage_path(staging_dir, name)
+                destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 
                 copied = 0
 
@@ -6166,29 +6130,19 @@ async def restore_woody_monitor_backup(
             # Validate staged JSON
             # ------------------------------------------------
 
-            for name in BACKUP_CONFIG_FILES:
-
-                staged_file = (
-                    staging_dir /
-                    name
-                )
-
-                if not staged_file.exists():
+            for name in files_to_restore:
+                if name in {"woody.db", ".env"} or not name.endswith(".json"):
                     continue
-
+                staged_file = _backup_member_stage_path(staging_dir, name)
                 try:
-                    json.loads(
-                        staged_file.read_text(
-                            encoding="utf-8"
-                        )
-                    )
+                    value = json.loads(staged_file.read_text(encoding="utf-8"))
+                    if name in {"data/browser_settings.json", "browser_settings.json"}:
+                        browser_values = value.get("values", value) if isinstance(value, dict) else None
+                        validate_browser_settings(browser_values)
                 except Exception:
                     raise HTTPException(
                         status_code=400,
-                        detail=(
-                            "Invalid JSON configuration file: " +
-                            name
-                        )
+                        detail="Invalid JSON configuration file: " + name
                     )
 
         # ----------------------------------------------------
@@ -6253,59 +6207,39 @@ async def restore_woody_monitor_backup(
         finally:
             verify.close()
 
-        for name in BACKUP_CONFIG_FILES:
-
-            current_file = (
-                data_dir /
-                name
-            )
-
-            if current_file.exists():
-                shutil.copy2(
-                    current_file,
-                    emergency_dir / name
-                )
+        for current_file in data_dir.iterdir():
+            if (current_file.is_file() and not current_file.is_symlink()
+                    and current_file.name not in {"woody.db-wal", "woody.db-shm", ".maintenance.lock"}):
+                shutil.copy2(current_file, emergency_dir / current_file.name)
+        current_env = BASE_DIR / ".env"
+        if current_env.is_file() and not current_env.is_symlink():
+            shutil.copy2(current_env, emergency_dir / ".env")
+            os.chmod(emergency_dir / ".env", 0o600)
 
         # ----------------------------------------------------
         # Replace active files
         # ----------------------------------------------------
 
-        replacement_files = [
-            "woody.db"
-        ]
-
-        replacement_files.extend(
-            name
-            for name in BACKUP_CONFIG_FILES
-            if (staging_dir / name).exists()
+        replacement_files = list(files_to_restore)
+        credentials_restored = ".env" in replacement_files or any(
+            name in {"data/home_assistant.json", "data/mqtt.json", "data/ai_settings.json",
+                     "home_assistant.json", "mqtt.json", "ai_settings.json"}
+            for name in replacement_files
         )
-
         for name in replacement_files:
-
-            staged_file = (
-                staging_dir /
-                name
-            )
-
-            active_file = (
-                data_dir /
-                name
-            )
-
-            replacement = (
-                data_dir /
-                f".{name}.restore-new"
-            )
-
-            shutil.copy2(
-                staged_file,
-                replacement
-            )
-
-            os.replace(
-                replacement,
-                active_file
-            )
+            staged_file = _backup_member_stage_path(staging_dir, name)
+            if name == ".env":
+                active_file = BASE_DIR / ".env"
+            else:
+                relative_name = name[5:] if name.startswith("data/") else name
+                active_file = data_dir / relative_name
+            active_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if active_file.is_symlink():
+                raise HTTPException(status_code=400, detail="Restore destination contains a symbolic link")
+            replacement = active_file.parent / ("." + active_file.name + ".restore-new")
+            shutil.copy2(staged_file, replacement)
+            os.chmod(replacement, 0o600)
+            os.replace(replacement, active_file)
 
         logger.warning(
             "Woody Monitor restored from backup %s; "
@@ -6339,7 +6273,8 @@ async def restore_woody_monitor_backup(
                 "created"
             ),
             "emergency_backup": timestamp,
-            "credentials_restored": False
+            "credentials_restored": credentials_restored,
+            "browser_settings_restored": "data/browser_settings.json" in replacement_files
         }
 
     except HTTPException:

@@ -26,22 +26,24 @@ function renderBackupHealth(backup, requestFailed = false) {
     const output = document.getElementById("systemBackupStatus");
     if (!output) return;
     const state = requestFailed ? "unavailable" : backup?.state || "pending";
-    const labels = {
-        healthy: "Healthy", running: "Backup in progress", error: "Backup error",
-        overdue: "Daily backup overdue", not_run: "Daily backup has not run yet",
-        unavailable: "Backup status unavailable", pending: "Awaiting service update"
-    };
+    const labels = { healthy: "Healthy", running: "Backup in progress", error: "Backup error", overdue: "Daily backup overdue", not_run: "Daily backup has not run yet", unavailable: "Backup status unavailable", pending: "Awaiting service update" };
     output.dataset.state = state;
     document.getElementById("systemBackupState").textContent = labels[state] || "Backup status unavailable";
-    const last = document.getElementById("systemBackupLast");
-    const daily = document.getElementById("systemBackupDaily");
+    const set = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value === null || value === undefined || value === "" ? "--" : value; };
+    const time = value => value ? formatSystemBootTime(value) : "Not available";
+    const bytes = value => Number.isFinite(Number(value)) ? (Number(value) / 1048576).toFixed(1) + " MiB" : "--";
     if (backup) {
-        last.textContent = backup.last_success_at ? formatSystemBootTime(backup.last_success_at) : "Not available";
-        daily.textContent = backup.last_daily_success_at ? formatSystemBootTime(backup.last_daily_success_at) : "Not available";
+        set("systemBackupLast", time(backup.last_success_at)); set("systemBackupDaily", time(backup.last_daily_success_at));
+        set("backupManualLast", time(backup.last_manual_success_at)); set("backupAutoLast", time(backup.last_daily_success_at));
+        set("backupExternalLast", backup.last_external_success_at ? time(backup.last_external_success_at) : (backup.external_status || "Not configured"));
+        set("backupNextRun", time(backup.next_daily_at)); set("backupLatestSize", bytes(backup.latest_backup_size_bytes || backup.last_manual_size_bytes));
+        set("backupArchiveCount", backup.backup_count ?? "--"); set("backupStorageUsed", bytes(backup.backup_bytes));
+        set("backupLocalPath", backup.backup_location || "--"); set("backupIntegrity", backup.integrity_status || "Not verified");
+        const external = document.getElementById("backupExternalLast");
+        if (external && backup.external_location && !backup.last_external_success_at) external.textContent = "Configured: " + backup.external_location + " (" + (backup.external_status || "unknown") + ")";
     }
-    const detail = document.getElementById("systemBackupDetails");
-    detail.textContent = requestFailed ? "Could not refresh backup status." : backup?.error || "";
-    detail.hidden = !detail.textContent;
+    const message = requestFailed ? "Could not refresh backup status." : (backup?.error || "");
+    for (const id of ["systemBackupDetails", "backupLatestError"]) { const detail = document.getElementById(id); if (detail) { detail.textContent = message; detail.hidden = !message; } }
 }
 
 async function loadSystemInfo() {

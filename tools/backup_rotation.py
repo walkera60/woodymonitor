@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from maintenance_status import record_backup_started, record_backup_finished
 from maintenance_status import disk_status, read_maintenance, write_maintenance
+from backup_support import backup_lock
 OWNER = 'woody-monitor-managed-backup-v1'
 NAME = re.compile(r'woody-(daily|prechange)-\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$')
 
@@ -37,14 +38,7 @@ def digest(path):
 
 @contextmanager
 def locked(root):
-    # The application runs on Linux. The lock is automatically released on exit.
-    import fcntl
-    directory = root / 'backups/managed'
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if directory.is_symlink() or not directory.resolve().is_relative_to(root.resolve()):
-        raise ValueError('Invalid managed backup directory')
-    with (directory / '.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with backup_lock(root, blocking=True):
         yield
 
 
@@ -109,10 +103,15 @@ def _create_backup_locked(root, kind, pinned):
                         continue
                     if path.suffix in ['.db', '.sqlite', '.sqlite3']:
                         snapshot = temporary / path.name
-                        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as source, sqlite3.connect(snapshot) as destination:
-                            source.backup(destination)
+                        source = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=30)
+                        destination = sqlite3.connect(snapshot)
+                        try:
+                            source.backup(destination, pages=128, sleep=0.05)
                             if destination.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                                 raise RuntimeError('Database snapshot validation failed')
+                        finally:
+                            destination.close()
+                            source.close()
                         tar.add(snapshot, arcname='data/' + path.name)
                     else:
                         tar.add(path, arcname='data/' + path.name, recursive=False)
@@ -120,13 +119,19 @@ def _create_backup_locked(root, kind, pinned):
                     path = root / relative
                     if path.is_file():
                         tar.add(path, arcname=relative, recursive=False)
-            with tarfile.open(pending) as tar:
-                names = set(tar.getnames())
-                if not {'woody_monitor.py', 'web/index.html'} <= names:
-                    raise RuntimeError('Incomplete source backup')
+            names = set()
+            # Sequential mode reads through the gzip stream to EOF without
+            # loading members into RAM or repeatedly seeking the SD card.
+            with tarfile.open(pending, 'r|gz') as tar:
+                for member in tar:
+                    names.add(member.name)
+            if not {'woody_monitor.py', 'web/index.html', 'data/woody.db'} <= names:
+                raise RuntimeError('Incomplete or damaged source/database backup')
             os.chmod(pending, 0o600)
             metadata = dict(owner=OWNER, created_at=stamp.isoformat(), kind=kind, pinned=pinned,
-                            archive=name, bytes=pending.stat().st_size, sha256=digest(pending))
+                            archive=name, bytes=pending.stat().st_size, sha256=digest(pending),
+                            integrity_verified_at=datetime.now(timezone.utc).isoformat(),
+                            integrity_check='gzip stream, required members, and SQLite quick_check')
             metadata_path = temporary / (name + '.json')
             metadata_path.write_text(json.dumps(metadata, indent=2) + '\n')
             os.chmod(metadata_path, 0o600)

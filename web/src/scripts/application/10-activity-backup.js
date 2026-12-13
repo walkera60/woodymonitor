@@ -393,107 +393,93 @@ async function clearActivityLog() {
 
 
 async function downloadWoodyBackup() {
+    const button = document.getElementById("downloadBackupButton");
+    const status = document.getElementById("backupStatus");
+    if (!button || !status || button.disabled) return;
 
-    const button = document.getElementById(
-        "downloadBackupButton"
-    );
-
-    const status = document.getElementById(
-        "backupStatus"
-    );
-
-    if (!button || !status) {
+    const started = Date.now();
+    const settings = {};
+    try {
+        for (let index = 0; index < localStorage.length; index += 1) {
+            const key = localStorage.key(index);
+            if (!key || !/^woody[A-Za-z0-9:._-]{0,96}$/.test(key) ||
+                    /(token|password|secret|auth|api.?key)/i.test(key)) continue;
+            const value = localStorage.getItem(key);
+            if (value !== null && value.length <= 8192) settings[key] = value;
+        }
+    } catch (error) {
+        status.textContent = "Could not read local display settings: " + error.message;
         return;
     }
 
-    const originalText = button.textContent;
-
     button.disabled = true;
+    const originalText = button.textContent;
     button.textContent = "Creating backup...";
+    status.textContent = "Creating and validating a consistent backup. The browser will stream the private archive directly to disk.";
 
-    status.textContent =
-        "Creating a consistent database backup. This may take about 30 seconds.";
+    let iframe = document.getElementById("woodyBackupDownloadFrame");
+    if (!iframe) {
+        iframe = document.createElement("iframe");
+        iframe.id = "woodyBackupDownloadFrame";
+        iframe.name = "woodyBackupDownloadFrame";
+        iframe.hidden = true;
+        document.body.appendChild(iframe);
+    }
 
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = API + "/system/backup";
+    form.target = iframe.name;
+    form.enctype = "application/x-www-form-urlencoded";
+    const field = document.createElement("input");
+    field.type = "hidden";
+    field.name = "browser_settings";
+    field.value = JSON.stringify(settings);
+    form.appendChild(field);
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
+
+    const deadline = Date.now() + 5 * 60 * 1000;
+    let finished = false;
     try {
-
-        const response = await fetch(
-            API + "/system/backup"
-        );
-
-        if (!response.ok) {
-
-            let message = "Backup failed";
-
-            try {
-                const data = await response.json();
-                message = data.detail || message;
-            } catch (_) {
+        while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 2500));
+            const response = await fetch("/api/v1/system/info", {cache: "no-store"});
+            if (!response.ok) continue;
+            const info = await response.json();
+            const backup = info.backup || {};
+            renderBackupHealth(backup);
+            const attempt = Date.parse(backup.last_manual_attempt_at || "");
+            if (attempt < started - 1000) continue;
+            if (backup.manual_status === "running") continue;
+            if (backup.manual_status === "error") {
+                status.textContent = "Backup failed: " + (backup.manual_error || "Check the backup status details.");
+                finished = true;
+                break;
             }
-
-            throw new Error(message);
-        }
-
-        const blob = await response.blob();
-
-        let filename =
-            "woody-monitor-backup.zip";
-
-        const disposition =
-            response.headers.get(
-                "content-disposition"
-            );
-
-        if (disposition) {
-
-            const match = disposition.match(
-                /filename="?([^";]+)"?/i
-            );
-
-            if (match && match[1]) {
-                filename = match[1];
+            if (backup.manual_status === "success") {
+                status.textContent = "Backup created and validated. It includes private credentials; keep the file secure.";
+                try {
+                    const settingsResponse = await fetch("/api/v1/system/backup/browser-settings", {cache: "no-store"});
+                    if (settingsResponse.ok) {
+                        const saved = await settingsResponse.json();
+                        if (saved.generation) localStorage.setItem("woodyBackupSettingsGeneration", saved.generation);
+                    }
+                } catch (_) {}
+                finished = true;
+                break;
             }
         }
-
-        const url =
-            URL.createObjectURL(blob);
-
-        const link =
-            document.createElement("a");
-
-        link.href = url;
-        link.download = filename;
-
-        document.body.appendChild(link);
-
-        link.click();
-        link.remove();
-
-        setTimeout(
-            () => URL.revokeObjectURL(url),
-            1000
-        );
-
-        status.textContent =
-            "Backup created successfully. Sensitive credentials were not included.";
-
+        if (!finished) status.textContent = "Backup request timed out. Check Backup & restore status before retrying.";
     } catch (error) {
-
-        console.error(
-            "Woody Monitor backup failed:",
-            error
-        );
-
-        status.textContent =
-            "Backup failed: " +
-            error.message;
-
+        status.textContent = "Could not refresh backup status: " + error.message;
     } finally {
-
         button.disabled = false;
         button.textContent = originalText;
+        await loadSystemInfo();
     }
 }
-
 
 
 let selectedRestoreBackupFile = null;

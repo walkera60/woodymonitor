@@ -31,6 +31,15 @@ consumption statistics.
 - No cloud service required
 
 
+## Backup and recovery
+
+Use Settings → Backup & restore to download a validated private archive containing the
+SQLite history, local configuration, credentials, and browser display preferences.
+Keep it private. Daily scheduled archives are stored in `backups/managed/`; see
+[docs/recovery.md](docs/recovery.md) for installation, upgrade, retention and restore.
+Home Assistant's own forecast model and Recorder history require a separate HA backup.
+
+
 ## Burner monitoring and control
 
 The dashboard provides the most important burner information in one view,

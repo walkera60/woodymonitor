@@ -6,6 +6,8 @@
 
 <title>Woody Monitor</title>
 
+<script data-source="scripts/backup-settings-restore.js"></script>
+
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
@@ -1923,8 +1925,22 @@
                         <div id="backupStatus"
                              class="card-subtitle woody-operation-status"
                              style="margin-top:4px;">
-                            Sensitive credentials are not included
+                            Backup includes private local settings and credentials. Keep the downloaded file secure; never upload it to GitHub.
                         </div>
+                        <div id="backupArchiveStatus" class="card-subtitle" style="margin-top:10px;line-height:1.55;">
+                            <div>Last manual backup: <span id="backupManualLast">--</span></div>
+                            <div>Last automatic backup: <span id="backupAutoLast">--</span></div>
+                            <div>Last external backup: <span id="backupExternalLast">Not configured</span></div>
+                            <div>Next automatic backup: <span id="backupNextRun">--</span></div>
+                            <div>Latest backup size: <span id="backupLatestSize">--</span></div>
+                            <div>Stored backups: <span id="backupArchiveCount">--</span></div>
+                            <div>Backup storage: <span id="backupStorageUsed">--</span></div>
+                            <div>Location: <span id="backupLocalPath">--</span></div>
+                            <div>Integrity: <span id="backupIntegrity">--</span></div>
+                            <div id="backupLatestError" hidden></div>
+                        </div>
+                        <iframe id="woodyBackupDownloadFrame" name="woodyBackupDownloadFrame"
+                                title="Woody Monitor backup download" hidden></iframe>
                     </div>
 
                     <button

@@ -149,6 +149,10 @@ class DiskMaintenanceTests(unittest.TestCase):
         output = self.root / 'web/index.html'
         output.write_text('<html>old</html>')
         (self.root / 'woody_monitor.py').write_text('# isolated source')
+        import sqlite3
+        (self.root / 'data').mkdir(exist_ok=True)
+        with sqlite3.connect(self.root / 'data/woody.db') as db:
+            db.execute('CREATE TABLE test (id INTEGER)')
         with patch.object(builder, 'ROOT', self.root), \
              patch.object(builder, 'render', return_value=b'<html>new</html>'), \
              patch('sys.argv', ['build_frontend.py', '--write']), \
@@ -166,6 +170,10 @@ class DiskMaintenanceTests(unittest.TestCase):
         (self.root / 'web').mkdir()
         (self.root / 'web/index.html').write_text('<html>test</html>')
         (self.root / 'woody_monitor.py').write_text('# isolated test source')
+        import sqlite3
+        (self.root / 'data').mkdir(exist_ok=True)
+        with sqlite3.connect(self.root / 'data/woody.db') as db:
+            db.execute('CREATE TABLE test (id INTEGER)')
         ordinary = create_backup(self.root)
         pinned = create_backup(self.root, pinned=True)
         self.assertFalse(json.loads(ordinary.with_name(ordinary.name+'.json').read_text())['pinned'])
