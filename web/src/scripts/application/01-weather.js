@@ -1,6 +1,40 @@
 let weatherCompensationSettings = null;
 
 
+// Configuration status is independent of which function currently controls heat.
+function burnerWeatherConfiguredEnabled() {
+    return !!(weatherCompensationSettings?.enabled ??
+        advancedTimerSettings?.decision?.weather_configured_enabled ??
+        advancedTimerSettings?.decision?.weather_enabled);
+}
+
+
+function burnerWeatherPresentation() {
+    const settings = advancedTimerSettings;
+    const decision = settings?.decision || {};
+    const enabled = !!settings?.enabled && !settings?.test_mode && !settings?.configuration_error;
+    const directAuto = settings?.auto_timer_enabled && settings?.auto_timer_mode === "live";
+    // While the engine catches up, the weather API can already have a fresh
+    // selection. This is display data only; it never authorizes burner commands.
+    const fallback = decision.evaluation_pending ? weatherCompensationSettings : null;
+    const age = Date.now() - Date.parse(fallback?.generated_at);
+    const fresh = Number.isFinite(age) && age >= -5000 && age <= 30000;
+    const summerStop = enabled && !directAuto && (fresh
+        ? !!fallback.summer_stop_active : !!decision.summer_stop_active);
+    const active = enabled && burnerWeatherConfiguredEnabled() && !directAuto && !summerStop && (fresh
+        ? fallback.enabled && fallback.available === true && !fallback.preview_mode
+        : decision.weather_enabled && !decision.weather_preview &&
+            (decision.weather_available === true || decision.using_last_valid_curve) &&
+            ["weather", "weather-last-valid", "weather-finished-period-lock"].includes(decision.source));
+    const curve = Number(fresh ? fallback.active_curve : decision.weather_curve);
+    const fullDay = !!active && curve >= 1 && curve <= 6 && (curve === 6 || (fresh ? fallback.full_day : decision.weather_full_day));
+    const extension = fresh
+        ? Math.max(Number(fallback.active_before_minutes) || 0, Number(fallback.active_after_minutes) || 0)
+        : Number(decision.weather_extension_minutes) || 0;
+    return {active: !!active && curve >= 1 && curve <= 6, curve, fullDay, extension, summerStop};
+}
+
+
 function updateWeatherCompensationBadge() {
     const timerBadge = document.getElementById("advancedTimerBurnerBadge");
     const weatherBadge = document.getElementById("weatherCompensationBurnerBadge");
@@ -8,30 +42,27 @@ function updateWeatherCompensationBadge() {
     if (!timerBadge || !weatherBadge || !summerBadge) return;
 
     const settings = advancedTimerSettings;
-    const decision = settings?.decision || {};
-    const enabled = !!settings?.enabled && !settings?.test_mode && !settings?.configuration_error;
-    const weatherLive = enabled && decision.weather_enabled &&
-        decision.weather_available === true && !decision.weather_preview &&
-        decision.weather_curve > 0 && !decision.summer_stop_active &&
-        decision.source === "weather";
+    const enabled = !!settings?.enabled;
+    const weatherEnabled = burnerWeatherConfiguredEnabled();
+    const weather = burnerWeatherPresentation();
+    const weatherLive = weather.active;
     const selected = settings?.plans?.find(plan => plan.id === settings.selected_plan_id);
     const planName = settings?.auto_timer_enabled
         ? settings.active_plan_name
         : selected?.name;
 
     timerBadge.style.display = "block";
+    timerBadge.hidden = false;
     weatherBadge.style.display = "block";
-    timerBadge.textContent = "Timer · " + (planName || "No plan selected");
-    const extensionMinutes = Number(decision.weather_extension_minutes) || 0;
-    const extensionLabel = weatherLive
-        ? decision.weather_full_day ? " · 24h" : extensionMinutes > 0 ? ` · +${extensionMinutes} min` : ""
-        : "";
-    weatherBadge.textContent = "Weather Comp. · Curve " + (decision.weather_curve ?? "—") + extensionLabel;
-    timerBadge.dataset.operating = enabled && !decision.summer_stop_active ? "on" : "off";
-    weatherBadge.dataset.operating = weatherLive ? "on" : "off";
-    timerBadge.title = timerBadge.textContent;
+    timerBadge.textContent = "Advanced Timer: " + (enabled ? "Active" : "Inactive");
+    const extensionLabel = weatherLive && weather.extension > 0 ? ` · +${weather.extension} min` : "";
+    weatherBadge.textContent = "Weather Compensation: " + (weatherEnabled ? "Active" : "Inactive") +
+        (weatherLive && !weather.fullDay ? ` · Curve ${weather.curve}${extensionLabel}` : "");
+    timerBadge.dataset.operating = enabled ? "on" : "off";
+    weatherBadge.dataset.operating = weatherEnabled ? "on" : "off";
+    timerBadge.title = timerBadge.textContent + " · " + (planName || "No plan selected");
     weatherBadge.title = weatherBadge.textContent;
-    summerBadge.style.display = decision.summer_stop_active ? "block" : "none";
+    summerBadge.style.display = weather.summerStop ? "block" : "none";
 
     updateBurnerNextSchedule();
 }

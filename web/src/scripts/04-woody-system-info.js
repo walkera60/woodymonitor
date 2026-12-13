@@ -112,7 +112,9 @@ async function loadSystemInfo() {
             if (data.storage_warning) {
                 storageWarning.style.display = 'block';
                 storageWarning.textContent =
-                    `⚠ Storage warning: SD card usage is ${data.sd_used_percent}%`;
+                    data.storage_critical
+                        ? `🚨 Critical storage alarm: SD card usage is ${data.sd_used_percent}%`
+                        : `⚠ Storage warning: SD card usage is ${data.sd_used_percent}%`;
             } else {
                 storageWarning.style.display = 'none';
                 storageWarning.textContent = '';

@@ -39,7 +39,7 @@ class BrowserAssetTests(unittest.TestCase):
 
     def test_untrusted_or_unpinned_urls_are_rejected_before_fetch(self):
         with tempfile.TemporaryDirectory() as temporary:
-            for url in ['http://192.168.50.24:8080/api/v1/live', 'https://cdn.jsdelivr.net/npm/example/latest.js']:
+            for url in ['http://192.0.2.24:8080/api/v1/live', 'https://cdn.jsdelivr.net/npm/example/latest.js']:
                 with patch('browser_support.urlopen') as fetch:
                     with self.assertRaises(ValueError):
                         prepare_browser_assets('<script src="' + url + '"></script>', Path(temporary))

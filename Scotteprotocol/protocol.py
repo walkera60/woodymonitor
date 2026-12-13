@@ -119,7 +119,7 @@ class Protocol(threading.Thread):
     def getDataBase(self):
         return self.dataBase
 
-    def getItem(self, param, raw=False):
+    def getItem(self, param, raw=False, force=False):
         if self.dummyDevice:
             return '1234'
         """Read data/parameter value"""
@@ -134,11 +134,11 @@ class Protocol(threading.Thread):
             # then re-read
             writeTime = dataparam.frame.indexWriteTime[dataparam.index]
             readTime = dataparam.frame.readtime
-            if time.time()-readTime > 8.0 or writeTime>readTime or time.time()-writeTime < 4.0:
+            if force or time.time()-readTime > 8.0 or writeTime>readTime or time.time()-writeTime < 4.0:
                 try:
                     responseQueue = queue.Queue(3)
                     try:  # Send "read parameter value" message to pollThread
-                        if writeTime>readTime or time.time()-writeTime < 4.0:
+                        if force or writeTime>readTime or time.time()-writeTime < 4.0:
                             self.q.put(("FORCE_GET", dataparam.frame,responseQueue), timeout=1)
                         else:
                             self.q.put(("GET", dataparam.frame,responseQueue), timeout=1)

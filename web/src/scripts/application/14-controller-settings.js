@@ -415,7 +415,7 @@ async function saveSiloRefill() {
 
     try {
         const url = "/api/v1/controller/settings/magazine_content?value="
-            + encodeURIComponent(kg);
+            + encodeURIComponent(kg) + "&refill=true";
         const response = await fetch(url, {
             method: "POST", cache: "no-store"
         });
@@ -423,9 +423,23 @@ async function saveSiloRefill() {
         if (!response.ok) {
             throw new Error(result.detail || "Controller afviste værdien");
         }
-        status.textContent = "Gemt: " + (result.value ?? kg) + " kg";
-        input.value = "";
+        const confirmedKg = Number(result.value);
+        const shownKg = Number.isFinite(confirmedKg) ? confirmedKg : kg;
+        if (result.refill_recorded) {
+            status.textContent = "Gemt: " + shownKg.toFixed(1) + " kg · genopfyldning registreret";
+            input.value = "";
+        } else if (result.refill_pending) {
+            status.textContent = "Påfyldning sendt; afventer stabile controlleraflæsninger.";
+            input.value = "";
+        } else if (result.refill_pending) {
+            status.textContent = "Påfyldning sendt; afventer stabile controlleraflæsninger.";
+            input.value = "";
+        } else {
+            status.textContent = "Indhold gemt, men genopfyldning ikke registreret: "
+                + (result.refill_error || "controllerens aflæsning kunne ikke bekræftes");
+        }
         await loadLive();
+        await updateSiloForecast();
     } catch (error) {
         status.textContent = "Ikke gemt: " + error.message;
     } finally {

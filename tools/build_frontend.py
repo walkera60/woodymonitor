@@ -50,7 +50,7 @@ def main():
     if not args.write:
         raise SystemExit('Frontend needs building: run python tools/build_frontend.py --write')
     from backup_rotation import create_backup
-    backup = create_backup(ROOT, kind='prechange', pinned=True)
+    backup = create_backup(ROOT, kind='prechange', pinned=False)
     mode = output.stat().st_mode & 0o777 if output.exists() else 0o644
     with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as temporary:
         temporary.write(built)

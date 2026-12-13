@@ -1511,7 +1511,6 @@ body { padding-bottom:20px; }
     color: var(--text);
 }
 
-
 /* RESPONSIVE */
 
 @media (max-width: 1100px) {
@@ -7237,6 +7236,16 @@ input[type="datetime-local"]#historyTil {
         Cleaning
     </button>
     <span id="burnerCleaningStatus">--</span>
+<button type="button" class="cleaning-indicator" onclick="openCleaningDetails()"
+                            aria-label="Cleaning Indicator: Boiler and Grate details">
+                        <span class="cleaning-row" data-component="boiler" data-status="learning">
+                            <span>Boiler</span><span class="cleaning-bar" aria-hidden="true"></span><span class="cleaning-value">Learning</span>
+                        </span>
+                        <span class="cleaning-row" data-component="grate" data-status="learning">
+                            <span>Grate</span><span class="cleaning-bar" aria-hidden="true"></span><span class="cleaning-value">Learning</span>
+                        </span>
+                    </button>
+
 </div>
 
 <div id="burnerClassicBody" class="burner-card-mode-body">
@@ -7392,7 +7401,6 @@ input[type="datetime-local"]#historyTil {
 <div id="burnerVisualBody"
      class="burner-card-mode-body burner-visual-v2"
      style="display:none;">
-
     <div class="burner-plant-stage">
 
 
@@ -9908,6 +9916,7 @@ document.addEventListener(
 const API = "/api/v1";
 
 let liveData = {};
+let burnerPresentation = null;
 // Display freshness follows the backend's existing 120-second snapshot window.
 const LIVE_STALE_AFTER_MS = 120000;
 let lastControllerTimestamp = null;
@@ -10237,6 +10246,7 @@ async function loadLive() {
         const data = await api("/live");
 
         liveData = data.values || {};
+        burnerPresentation = data.burner_presentation || null;
         const stamp = typeof data.timestamp === "string" && data.timestamp.trim() ? Date.parse(data.timestamp) : NaN;
         liveSnapshotHasTimestamp = Number.isFinite(stamp);
         if (liveSnapshotHasTimestamp) lastControllerTimestamp = stamp;
@@ -10268,6 +10278,7 @@ async function loadLive() {
         }
 
         try {
+            applyBurnerPresentation();
             renderLiveParameters();
         } catch(error) {
             console.error("Live parameters error:", error);
@@ -10286,6 +10297,8 @@ async function loadLive() {
     } catch(error) {
         console.error("Live API:",error);
         liveApiFailed = true;
+        burnerPresentation = {state:'unknown',label:'Ukendt status',blocked:true,mode:null};
+        applyBurnerPresentation();
         updateConnection(false);
     }
 }
@@ -10650,20 +10663,22 @@ let cleaningSettings = {
 };
 
 
-function cleaningDaysSince() {
+function cleaningDaysSince(component = "grate") {
+    const item = cleaningSettings.components?.[component];
+    const value = item ? item.last_cleaning : component === "grate" ? cleaningSettings.last_cleaning : null;
+    if (!value) return null;
+    const last = Date.parse(value);
+    if (!Number.isFinite(last)) return null;
+    // Use server time, advanced by monotonic elapsed time, independently of browser timezone/clock.
+    const anchor = cleaningSettings._receivedAt;
+    const now = Number.isFinite(anchor) && Number.isFinite(Date.parse(cleaningSettings.as_of))
+        ? Date.parse(cleaningSettings.as_of) + performance.now() - anchor : Date.now();
+    return Math.max(0, Math.floor((now - last) / 86400000));
+}
 
-    if (!cleaningSettings.last_cleaning)
-        return null;
-
-    const last =
-        new Date(cleaningSettings.last_cleaning);
-
-    if (Number.isNaN(last.getTime()))
-        return null;
-
-    return Math.floor(
-        (Date.now() - last.getTime()) / 86400000
-    );
+function acceptCleaningSettings(settings) {
+    cleaningSettings = settings;
+    cleaningSettings._receivedAt = performance.now();
 }
 
 
@@ -10684,10 +10699,18 @@ function updateCleaningStatus() {
 
     if (statusEl) {
 
-        statusEl.textContent =
-            days === null
-                ? "Not registered"
-                : `${days} day${days === 1 ? "" : "s"} ago`;
+        const label = name => {
+            const count = cleaningDaysSince(name);
+            return (name === "boiler" ? "Boiler " : "Grate ") +
+                (count === null ? "—" : `${count} day${count === 1 ? "" : "s"}`);
+        };
+        statusEl.replaceChildren(...["boiler", "grate"].map(name => {
+            const line = document.createElement("span");
+            line.style.display = "block";
+            line.textContent = label(name);
+            return line;
+        }));
+        statusEl.title = ["boiler", "grate"].map(label).join("; ");
     }
 
     if (!alarmEl)
@@ -10772,8 +10795,7 @@ async function loadCleaningSettings() {
         if (!response.ok)
             throw new Error(response.statusText);
 
-        cleaningSettings =
-            await response.json();
+        acceptCleaningSettings(await response.json());
 
         const intervalInput =
             document.getElementById(
@@ -10835,8 +10857,7 @@ async function saveCleaningInterval() {
         if (!response.ok)
             throw new Error(response.statusText);
 
-        cleaningSettings =
-            await response.json();
+        acceptCleaningSettings(await response.json());
 
         input.value =
             cleaningSettings.interval_days;
@@ -10858,63 +10879,162 @@ async function saveCleaningInterval() {
 
 
 function confirmRegisterCleaning() {
-    if (!confirm("Confirm cleaning registration?")) {
-        return;
-    }
-
-    registerCleaning();
+    openCleaningDetails();
 }
 
 
-async function registerCleaning() {
-
-    if (
-        !confirm(
-            "Register burner cleaning now?"
-        )
-    )
-        return;
-
+async function registerCleaning(target = "grate") {
+    // The previous backend accepts /cleaning but cannot classify its target.
+    // Never send a new-style registration until the analysis API is available.
+    if (!cleaningAnalysis?.components?.boiler || !cleaningAnalysis?.components?.grate) return;
+    if (!confirm("Register " + (target === "both" ? "boiler and grate" : target) + " cleaning now?")) return;
+    cleaningRegistrationPending = true;
+    updateCleaningActionButtons();
     try {
-
-        const response =
-            await fetch(
-                API + "/cleaning",
-                {
-                    method: "POST",
-                    cache: "no-store"
-                }
-            );
-
-        if (!response.ok)
-            throw new Error(response.statusText);
-
-        cleaningSettings =
-            await response.json();
-
+        const response = await fetch(API + "/cleaning?target=" + encodeURIComponent(target), {
+            method: "POST", cache: "no-store"
+        });
+        if (!response.ok) throw new Error(response.statusText);
+        acceptCleaningSettings(await response.json());
         updateCleaningStatus();
-
-        writeFrontendLog(
-            "BURNER",
-            "Cleaning",
-            "Burner cleaning registered"
-        );
-
-    } catch(error) {
-
-        console.error(
-            "Register cleaning:",
-            error
-        );
-
-        alert(
-            "Could not register cleaning."
-        );
+        await loadCleaningAnalysis(true);
+        writeFrontendLog("BURNER", "Cleaning", target + " cleaning registered");
+    } catch (error) {
+        alert("Could not register cleaning. Please try again.");
+    } finally {
+        cleaningRegistrationPending = false;
+        updateCleaningActionButtons();
     }
 }
 
 
+let cleaningAnalysis = null;
+let cleaningAnalysisLoading = false;
+let cleaningAnalysisRequest = null;
+let cleaningRegistrationPending = false;
 
+function updateCleaningActionButtons() {
+    const ready = cleaningAnalysis?.components?.boiler && cleaningAnalysis?.components?.grate && !cleaningRegistrationPending;
+    document.querySelectorAll("#cleaningDetails [data-clean-target]").forEach(button => button.disabled = !ready);
+}
+
+function renderCleaningIndicator() {
+    document.querySelectorAll(".cleaning-indicator").forEach(indicator => {
+        for (const name of ["boiler", "grate"]) {
+            const data = cleaningAnalysis?.components?.[name];
+            const row = indicator.querySelector('[data-component="' + name + '"]');
+            const hasPercent = Number.isFinite(data?.percent);
+            row.dataset.status = data?.status || "learning";
+            const calibration = data?.calibration;
+            row.querySelector(".cleaning-value").textContent = hasPercent ? data.percent + "%"
+                : data?.status === "check" ? "Check" : cleaningAnalysis?.unavailable ? "Unavailable"
+                : calibration ? "Kalibrerar " + calibration.stable_blocks + "/" + calibration.required_blocks : "Learning";
+            const bar = row.querySelector(".cleaning-bar");
+            const fill = hasPercent ? data.percent : calibration?.progress_percent || 0;
+            bar.style.setProperty("--cleaning-fill", fill + "%");
+            row.title = data?.reason || "Waiting for reliable cleaning analysis";
+        }
+    });
+}
+
+async function loadCleaningAnalysis(force = false) {
+    if (cleaningAnalysisRequest) {
+        await cleaningAnalysisRequest;
+        if (!force) return;
+    }
+    cleaningAnalysisRequest = fetchCleaningAnalysis();
+    try { await cleaningAnalysisRequest; }
+    finally { cleaningAnalysisRequest = null; }
+}
+
+async function fetchCleaningAnalysis() {
+    cleaningAnalysisLoading = true;
+    await loadCleaningSettings();
+    try {
+        const response = await fetch(API + "/cleaning/analysis", {cache: "no-store"});
+        if (!response.ok) throw new Error(response.statusText);
+        cleaningAnalysis = await response.json();
+    } catch (error) {
+        cleaningAnalysis = {unavailable:true};
+    } finally {
+        cleaningAnalysisLoading = false;
+        renderCleaningIndicator();
+        if (document.getElementById("cleaningDetails")?.open) renderCleaningDetails();
+    }
+}
+
+function renderCleaningDetails() {
+    updateCleaningActionButtons();
+    const content = document.getElementById("cleaningDetailsContent");
+    content.replaceChildren();
+    const line = (parent, text, tag = "p") => {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        parent.appendChild(element);
+        return element;
+    };
+    const temp = value => Number.isFinite(value) ? Math.round(value) + " °C" : "Learning";
+    const date = value => value ? new Date(value).toLocaleString() : "Not registered";
+    for (const [name, label] of [["boiler", "Boiler · Flue Gas Temperature"], ["grate", "Grate · Chute Temperature"]]) {
+        const data = cleaningAnalysis?.components?.[name];
+        const section = document.createElement("section");
+        content.appendChild(section);
+        line(section, label, "h3");
+        if (cleaningAnalysis?.unavailable) {
+            line(section, "Analysis unavailable. Please try again shortly.");
+            continue;
+        }
+        line(section, "Reference: " + temp(data?.reference_c) + " · Corrected current: " + temp(data?.corrected_current_c));
+        line(section, "Change from reference: " + (Number.isFinite(data?.drift_c) ? Math.round(data.drift_c) + " °C" : "Learning") +
+            " · Trend: " + (Number.isFinite(data?.trend_c_per_day) ? data.trend_c_per_day.toFixed(1) + " °C/day" : "Not enough reliable data"));
+        const prediction = data?.forecast;
+        line(section, "Next cleaning: " + (data?.status === "recommended" ? "Recommended after inspection"
+            : prediction ? "Approximately " + prediction.earliest_days + "–" + prediction.latest_days + " days"
+            : "No reliable forecast yet"));
+        line(section, "Last cleaned: " + date(cleaningSettings.components?.[name]?.last_cleaning));
+        const days = cleaningDaysSince(name);
+        line(section, "Cleaning Days: " + (days === null ? "Not registered" : `${days} day${days === 1 ? "" : "s"}`));
+        line(section, data?.reason || "Calibrating");
+        if (data?.calibration) {
+            const progress = data.calibration;
+            line(section, "Kalibrerar: " + progress.stable_blocks + "/" + progress.required_blocks +
+                " stable ten-minute measurements · " + progress.elapsed_hours.toFixed(1) + "/" +
+                progress.required_hours + " hours (" + progress.progress_percent + "%). " +
+                "Source: " + progress.sensor + ".");
+        }
+        if (Number.isFinite(data?.advisory_rise_c)) line(section,
+            "Index scale: 100% at a sustained corrected rise of " + data.advisory_rise_c +
+            " °C (advisory default; not a safety limit). Inspect before deciding to clean.");
+        if (data?.normalized_for) line(section, "Matched conditions: " + data.normalized_for.join(", ") +
+            " · Reference blocks: " + data.reference_blocks + " · Comparable blocks: " + data.comparable_blocks);
+        if (data?.influences) {
+            const associations = Object.entries(data.influences).filter(([,value]) => Number.isFinite(value));
+            if (associations.length) line(section, "Observed associations (correlation, not causation): " +
+                associations.map(([key,value]) => key + " " + value.toFixed(1)).join("; "));
+        }
+    }
+    if (cleaningAnalysis?.chute_warning) {
+        const warning = line(content, cleaningAnalysis.chute_warning.message);
+        warning.className = "cleaning-safety-warning";
+        warning.setAttribute("role", "alert");
+    }
+    line(content, "Percentages are an advisory temperature-drift index, not measured soot. Startup and unstable operation are excluded; runtime is inferred from power history. Existing controller alarms always apply.");
+    line(content, "Cleaning history", "h3");
+    const history = cleaningAnalysis?.history || cleaningSettings.history || [];
+    if (!history.length) line(content, "No classified cleaning registered.");
+    for (const event of [...history].reverse()) {
+        line(content, date(event.at) + " · " + (event.target === "both" ? "Boiler and Grate" : event.target) +
+            (event.note ? " · " + event.note : ""));
+    }
+}
+
+function openCleaningDetails() {
+    const dialog = document.getElementById("cleaningDetails");
+    if (!dialog) return;
+    renderCleaningDetails();
+    if (!dialog.open) dialog.showModal();
+    loadCleaningAnalysis();
+}
 
 
 function makeSettingsCardCollapsible(
@@ -11105,6 +11225,40 @@ function initializeCollapsibleSettingsCards() {
 let weatherCompensationSettings = null;
 
 
+// Configuration status is independent of which function currently controls heat.
+function burnerWeatherConfiguredEnabled() {
+    return !!(weatherCompensationSettings?.enabled ??
+        advancedTimerSettings?.decision?.weather_configured_enabled ??
+        advancedTimerSettings?.decision?.weather_enabled);
+}
+
+
+function burnerWeatherPresentation() {
+    const settings = advancedTimerSettings;
+    const decision = settings?.decision || {};
+    const enabled = !!settings?.enabled && !settings?.test_mode && !settings?.configuration_error;
+    const directAuto = settings?.auto_timer_enabled && settings?.auto_timer_mode === "live";
+    // While the engine catches up, the weather API can already have a fresh
+    // selection. This is display data only; it never authorizes burner commands.
+    const fallback = decision.evaluation_pending ? weatherCompensationSettings : null;
+    const age = Date.now() - Date.parse(fallback?.generated_at);
+    const fresh = Number.isFinite(age) && age >= -5000 && age <= 30000;
+    const summerStop = enabled && !directAuto && (fresh
+        ? !!fallback.summer_stop_active : !!decision.summer_stop_active);
+    const active = enabled && burnerWeatherConfiguredEnabled() && !directAuto && !summerStop && (fresh
+        ? fallback.enabled && fallback.available === true && !fallback.preview_mode
+        : decision.weather_enabled && !decision.weather_preview &&
+            (decision.weather_available === true || decision.using_last_valid_curve) &&
+            ["weather", "weather-last-valid", "weather-finished-period-lock"].includes(decision.source));
+    const curve = Number(fresh ? fallback.active_curve : decision.weather_curve);
+    const fullDay = !!active && curve >= 1 && curve <= 6 && (curve === 6 || (fresh ? fallback.full_day : decision.weather_full_day));
+    const extension = fresh
+        ? Math.max(Number(fallback.active_before_minutes) || 0, Number(fallback.active_after_minutes) || 0)
+        : Number(decision.weather_extension_minutes) || 0;
+    return {active: !!active && curve >= 1 && curve <= 6, curve, fullDay, extension, summerStop};
+}
+
+
 function updateWeatherCompensationBadge() {
     const timerBadge = document.getElementById("advancedTimerBurnerBadge");
     const weatherBadge = document.getElementById("weatherCompensationBurnerBadge");
@@ -11112,30 +11266,27 @@ function updateWeatherCompensationBadge() {
     if (!timerBadge || !weatherBadge || !summerBadge) return;
 
     const settings = advancedTimerSettings;
-    const decision = settings?.decision || {};
-    const enabled = !!settings?.enabled && !settings?.test_mode && !settings?.configuration_error;
-    const weatherLive = enabled && decision.weather_enabled &&
-        decision.weather_available === true && !decision.weather_preview &&
-        decision.weather_curve > 0 && !decision.summer_stop_active &&
-        decision.source === "weather";
+    const enabled = !!settings?.enabled;
+    const weatherEnabled = burnerWeatherConfiguredEnabled();
+    const weather = burnerWeatherPresentation();
+    const weatherLive = weather.active;
     const selected = settings?.plans?.find(plan => plan.id === settings.selected_plan_id);
     const planName = settings?.auto_timer_enabled
         ? settings.active_plan_name
         : selected?.name;
 
     timerBadge.style.display = "block";
+    timerBadge.hidden = false;
     weatherBadge.style.display = "block";
-    timerBadge.textContent = "Timer · " + (planName || "No plan selected");
-    const extensionMinutes = Number(decision.weather_extension_minutes) || 0;
-    const extensionLabel = weatherLive
-        ? decision.weather_full_day ? " · 24h" : extensionMinutes > 0 ? ` · +${extensionMinutes} min` : ""
-        : "";
-    weatherBadge.textContent = "Weather Comp. · Curve " + (decision.weather_curve ?? "—") + extensionLabel;
-    timerBadge.dataset.operating = enabled && !decision.summer_stop_active ? "on" : "off";
-    weatherBadge.dataset.operating = weatherLive ? "on" : "off";
-    timerBadge.title = timerBadge.textContent;
+    timerBadge.textContent = "Advanced Timer: " + (enabled ? "Active" : "Inactive");
+    const extensionLabel = weatherLive && weather.extension > 0 ? ` · +${weather.extension} min` : "";
+    weatherBadge.textContent = "Weather Compensation: " + (weatherEnabled ? "Active" : "Inactive") +
+        (weatherLive && !weather.fullDay ? ` · Curve ${weather.curve}${extensionLabel}` : "");
+    timerBadge.dataset.operating = enabled ? "on" : "off";
+    weatherBadge.dataset.operating = weatherEnabled ? "on" : "off";
+    timerBadge.title = timerBadge.textContent + " · " + (planName || "No plan selected");
     weatherBadge.title = weatherBadge.textContent;
-    summerBadge.style.display = decision.summer_stop_active ? "block" : "none";
+    summerBadge.style.display = weather.summerStop ? "block" : "none";
 
     updateBurnerNextSchedule();
 }
@@ -12549,17 +12700,22 @@ function updateBurnerNextSchedule() {
     const decision = settings?.decision || {};
     output.style.display = settings?.enabled || settings?.configuration_error ? "block" : "none";
     output.title = "";
+    const weather = burnerWeatherPresentation();
+    const internalNotice = /^Awaiting current engine evaluation$/i.test(decision.blocked_reason || "");
+    const enginePending = decision.evaluation_pending || internalNotice;
     const notice = document.getElementById("burnerControlNotice");
     if (notice) {
         notice.textContent = settings?.configuration_error
             ? "Automatic control blocked: invalid configuration"
-            : settings?.enabled && decision.blocked_reason
+            : settings?.enabled && decision.blocked_reason && !internalNotice
                 ? decision.blocked_reason + (decision.wait_seconds ? ` · ${decision.wait_seconds}s` : "")
                 : "";
         notice.hidden = !notice.textContent;
         notice.title = notice.textContent;
     }
-    if (!settings?.enabled) {
+    if (weather.fullDay) {
+        output.textContent = "Non-stop";
+    } else if (!settings?.enabled || enginePending) {
         output.textContent = "";
     } else if (decision.next_transition) {
         const next = decision.next_transition;
@@ -12570,8 +12726,12 @@ function updateBurnerNextSchedule() {
     } else if (decision.source?.startsWith("auto-live")) {
         output.textContent = "Heat Call Auto · demand controlled";
     } else {
-        output.textContent = decision.reason || "Awaiting control decision";
+        const reason = decision.reason || "";
+        // The weather badge owns curve names; the timer badge owns the plan.
+        output.textContent = /^(Weather Compensation curve\s+\d+|Advanced Timer schedule|Summer Stop|Awaiting .*evaluation|Awaiting control decision)$/i.test(reason)
+            ? "" : reason;
     }
+    output.hidden = !output.textContent;
 }
 
 
@@ -26041,1584 +26201,284 @@ localStorage.removeItem(
     "woodySiloForecastAnchorKg"
 );
 
+/*
+ * Silo forecast is rendered only from the shared backend snapshot.
+ * Browser storage is deliberately not a source of forecast history.
+ */
+let woodySiloForecastTimeZone = "Europe/Copenhagen";
+
+try {
+    localStorage.removeItem("woodySiloHistoryCacheV2");
+} catch (_) {
+    // Storage can be unavailable in a private browsing context.
+}
+
 function siloNumber(value) {
-    const n = Number(
-        String(value ?? "")
-            .replace(",", ".")
-            .replace(/[^\d.-]/g, "")
-    );
-
-    return Number.isFinite(n) ? n : null;
+    const number = Number(String(value ?? "").replace(",", ".").replace(/[^\d.-]/g, ""));
+    return Number.isFinite(number) ? number : null;
 }
 
-
-function extractPelletTotal(result) {
-
-    if (!result)
-        return null;
-
-    // Woody Monitor API returns hourly pellet consumption
-    // as result.data = [{timestamp, kg, price, cost}, ...]
-    if (Array.isArray(result.data)) {
-
-        const total = result.data.reduce(
-            (sum, row) => {
-                const kg = Number(row?.kg);
-                return sum +
-                    (Number.isFinite(kg) && kg > 0 ? kg : 0);
-            },
-            0
-        );
-
-        return total > 0 ? total : null;
-    }
-
-    const direct =
-        Number(
-            result.kg ??
-            result.total_kg ??
-            result.consumption_kg ??
-            result.total
-        );
-
-    return Number.isFinite(direct) && direct > 0
-        ? direct
-        : null;
+function siloFormatDate(value) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return "--";
+    return new Intl.DateTimeFormat(undefined, {
+        day: "2-digit",
+        month: "short",
+        timeZone: woodySiloForecastTimeZone
+    }).format(date);
 }
 
-
-async function getPelletConsumptionBetween(startDate, endDate) {
-
-    if (
-        !(startDate instanceof Date) ||
-        !(endDate instanceof Date) ||
-        Number.isNaN(startDate.getTime()) ||
-        Number.isNaN(endDate.getTime()) ||
-        endDate <= startDate
-    ) {
-        return null;
-    }
-
-    try {
-
-        const url =
-            "/consumption/pellets" +
-            "?start=" +
-            encodeURIComponent(startDate.toISOString()) +
-            "&end=" +
-            encodeURIComponent(endDate.toISOString());
-
-        const response = await fetch(
-            API + url,
-            { cache: "no-store" }
-        );
-
-        if (!response.ok)
-            return null;
-
-        const result =
-            await response.json();
-
-        const total =
-            extractPelletTotal(result);
-
-        return Number.isFinite(total)
-            ? total
-            : null;
-
-    } catch(error) {
-
-        console.debug(
-            "Silo consumption since refill:",
-            error
-        );
-
-        return null;
-    }
+function siloFormatDateTime(value) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return "--";
+    return new Intl.DateTimeFormat(undefined, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: woodySiloForecastTimeZone
+    }).format(date);
 }
 
-
-async function getSevenDayPelletConsumption() {
-
-    const urls = [
-        "/consumption/pellets?hours=168",
-        "/consumption/pellets/hourly?hours=168"
-    ];
-
-    for (const url of urls) {
-
-        try {
-
-            const response = await fetch(
-                API + url,
-                { cache: "no-store" }
-            );
-
-            if (!response.ok)
-                continue;
-
-            const result =
-                await response.json();
-
-            const total =
-                extractPelletTotal(result);
-
-            if (
-                total !== null &&
-                Number.isFinite(total) &&
-                total > 0
-            ) {
-                return total;
-            }
-
-        } catch(error) {
-            console.debug(
-                "Silo forecast source:",
-                url,
-                error
-            );
-        }
+function setSiloForecastUnavailable() {
+    for (const id of ["siloDailyConsumption", "siloLastRefill", "siloEmptyDate", "siloDaysRemaining"]) {
+        const element = document.getElementById(id);
+        if (element) element.textContent = "--";
     }
-
-    return null;
-}
-
-
-function formatSiloDate(date) {
-
-    return date.toLocaleDateString(
-        undefined,
-        {
-            day: "2-digit",
-            month: "short"
-        }
-    );
-}
-
-
-function formatSiloDateTime(date) {
-
-    return date.toLocaleString(
-        undefined,
-        {
-            day: "2-digit",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit"
-        }
-    );
-}
-
-
-/*
- * Silo history changes very rarely.
- *
- * The history endpoint takes about 1-1.5 seconds even for a
- * short period, so do not request it every 15 seconds.
- *
- * Keep the parsed history in memory for five minutes.
- */
-
-let woodySiloHistoryCache =
-    null;
-
-let woodySiloHistoryCacheTime =
-    0;
-
-let woodySiloHistoryPromise =
-    null;
-
-const WOODY_SILO_HISTORY_CACHE_MS =
-    5 * 60 * 1000;
-
-const WOODY_SILO_HISTORY_STORAGE_KEY =
-    "woodySiloHistoryCacheV2";
-
-
-function loadPersistentSiloHistory() {
-
-    try {
-
-        const raw =
-            localStorage.getItem(
-                WOODY_SILO_HISTORY_STORAGE_KEY
-            );
-
-        if (!raw)
-            return null;
-
-        const parsed =
-            JSON.parse(raw);
-
-        if (
-            !parsed ||
-            !Array.isArray(parsed.rows)
-        )
-            return null;
-
-        const rows =
-            parsed.rows
-                .map(row => ({
-                    date:
-                        new Date(
-                            row.timestamp
-                        ),
-                    kg:
-                        siloNumber(
-                            row.kg
-                        )
-                }))
-                .filter(row =>
-                    row.kg !== null &&
-                    row.kg >= 0 &&
-                    !Number.isNaN(
-                        row.date.getTime()
-                    )
-                )
-                .sort(
-                    (a, b) =>
-                        a.date.getTime() -
-                        b.date.getTime()
-                );
-
-        if (!rows.length)
-            return null;
-
-        return {
-            rows,
-            savedAt:
-                Number(parsed.savedAt) || 0
-        };
-
-    } catch(error) {
-
-        console.debug(
-            "Persistent silo history:",
-            error
-        );
-
-        return null;
+    if (siloForecastChart) {
+        siloForecastChart.destroy();
+        siloForecastChart = null;
     }
 }
-
-
-function savePersistentSiloHistory(rows) {
-
-    try {
-
-        localStorage.setItem(
-            WOODY_SILO_HISTORY_STORAGE_KEY,
-            JSON.stringify({
-                savedAt:
-                    Date.now(),
-
-                rows:
-                    rows.map(row => ({
-                        timestamp:
-                            row.date.toISOString(),
-                        kg:
-                            row.kg
-                    }))
-            })
-        );
-
-    } catch(error) {
-
-        console.debug(
-            "Persistent silo history save:",
-            error
-        );
-    }
-}
-
-
-/*
- * Restore silo history synchronously during script initialization.
- *
- * This happens before updateSiloForecast() can run, so the first
- * forecast after Ctrl+F5 does not have to wait for SQLite.
- */
-{
-    const persistent =
-        loadPersistentSiloHistory();
-
-    if (persistent) {
-
-        woodySiloHistoryCache =
-            persistent.rows;
-
-        woodySiloHistoryCacheTime =
-            Date.now();
-
-        console.log(
-            "[SILO CACHE] startup restored",
-            woodySiloHistoryCache.length,
-            "rows from browser storage"
-        );
-    }
-}
-
-
-async function getSiloHistory() {
-
-    const now =
-        Date.now();
-
-
-    /*
-     * After a browser refresh the JavaScript memory cache is empty.
-     * Restore the last valid silo history from localStorage so the
-     * forecast can be drawn without waiting for SQLite.
-     */
-
-    if (!woodySiloHistoryCache) {
-
-        const persistent =
-            loadPersistentSiloHistory();
-
-        if (persistent) {
-
-            woodySiloHistoryCache =
-                persistent.rows;
-
-            /*
-             * Give restored data a fresh in-memory lifetime.
-             * The normal five-minute refresh will later verify it
-             * against the database.
-             */
-
-            woodySiloHistoryCacheTime =
-                now;
-
-            console.log(
-                "[SILO CACHE] restored",
-                woodySiloHistoryCache.length,
-                "rows from browser storage"
-            );
-
-            return woodySiloHistoryCache;
-        }
-    }
-
-
-    if (
-        woodySiloHistoryCache &&
-        now - woodySiloHistoryCacheTime <
-            WOODY_SILO_HISTORY_CACHE_MS
-    ) {
-        return woodySiloHistoryCache;
-    }
-
-
-    /*
-     * If another silo refresh is already loading the history,
-     * share that request instead of starting another one.
-     */
-
-    if (woodySiloHistoryPromise) {
-
-        return woodySiloHistoryPromise;
-    }
-
-
-    woodySiloHistoryPromise =
-        (async () => {
-
-            try {
-
-                const response =
-                    await fetch(
-                        API +
-                        "/history?parameter=magazine_content&hours=2160",
-                        { cache: "no-store" }
-                    );
-
-                if (!response.ok)
-                    return woodySiloHistoryCache || [];
-
-
-                const result =
-                    await response.json();
-
-
-                const rows =
-                    (
-                        Array.isArray(result?.data)
-                            ? result.data
-                            : []
-                    )
-                    .map(row => ({
-                        date:
-                            new Date(
-                                row.timestamp
-                            ),
-                        kg:
-                            siloNumber(
-                                row.value
-                            )
-                    }))
-                    .filter(row =>
-                        row.kg !== null &&
-                        row.kg >= 0 &&
-                        !Number.isNaN(
-                            row.date.getTime()
-                        )
-                    )
-                    .sort(
-                        (a, b) =>
-                            a.date.getTime() -
-                            b.date.getTime()
-                    );
-
-
-                woodySiloHistoryCache =
-                    rows;
-
-                woodySiloHistoryCacheTime =
-                    Date.now();
-
-                if (rows.length) {
-                    savePersistentSiloHistory(
-                        rows
-                    );
-                }
-
-
-                return rows;
-
-            } catch(error) {
-
-                console.debug(
-                    "Silo history:",
-                    error
-                );
-
-                return woodySiloHistoryCache || [];
-
-            } finally {
-
-                woodySiloHistoryPromise =
-                    null;
-            }
-        })();
-
-
-    return woodySiloHistoryPromise;
-}
-
-
-
-/*
- * Remove short-lived manual Magazine content tests from the
- * forecast calculation.
- *
- * Example:
- *
- *     204 -> 10 -> 204
- *
- * or:
- *
- *     205 -> 25 -> 16 -> 205
- *
- * If the silo drops by at least 20 kg and returns to within
- * 3 kg of the previous value within 10 minutes, the low values
- * are treated as a temporary test.
- *
- * Nothing is removed from SQLite. This only filters the rows
- * used by the forecast graph.
- */
-function cleanSiloHistoryForForecast(rows) {
-
-    if (
-        !Array.isArray(rows) ||
-        rows.length < 3
-    ) {
-        return Array.isArray(rows)
-            ? rows.slice()
-            : [];
-    }
-
-    const minimumTestDropKg = 20;
-    const recoveryToleranceKg = 3;
-    const maximumTestDurationMs =
-        10 * 60 * 1000;
-
-    const cleaned = [];
-
-    let i = 0;
-
-    while (i < rows.length) {
-
-        if (i + 2 < rows.length) {
-
-            const before =
-                rows[i];
-
-            const firstLow =
-                rows[i + 1];
-
-            const dropKg =
-                before.kg -
-                firstLow.kg;
-
-            if (
-                Number.isFinite(before.kg) &&
-                Number.isFinite(firstLow.kg) &&
-                dropKg >= minimumTestDropKg
-            ) {
-
-                let recoveryIndex = -1;
-
-                for (
-                    let j = i + 2;
-                    j < rows.length;
-                    j++
-                ) {
-
-                    const elapsed =
-                        rows[j].date.getTime() -
-                        before.date.getTime();
-
-                    if (
-                        elapsed >
-                        maximumTestDurationMs
-                    ) {
-                        break;
-                    }
-
-                    if (
-                        Number.isFinite(rows[j].kg) &&
-                        Math.abs(
-                            rows[j].kg -
-                            before.kg
-                        ) <= recoveryToleranceKg
-                    ) {
-
-                        recoveryIndex = j;
-                        break;
-                    }
-                }
-
-                if (recoveryIndex >= 0) {
-
-                    cleaned.push(before);
-
-                    console.log(
-                        "[SILO FORECAST] ignored temporary magazine test:",
-                        before.kg,
-                        "kg ->",
-                        firstLow.kg,
-                        "kg ->",
-                        rows[recoveryIndex].kg,
-                        "kg"
-                    );
-
-                    /*
-                     * Skip the temporary low readings.
-                     * The recovered value is processed on the
-                     * next loop iteration.
-                     */
-                    i = recoveryIndex;
-                    continue;
-                }
-            }
-        }
-
-        cleaned.push(
-            rows[i]
-        );
-
-        i++;
-    }
-
-    return cleaned;
-}
-
-
-function findLastSiloRefillIndex(rows) {
-
-    /*
-     * A refill is detected when magazine content rises
-     * by at least 5 kg between two stored samples.
-     *
-     * Small corrections are therefore ignored.
-     */
-    const minimumRefillKg = 5;
-
-    let refillIndex = -1;
-
-    for (let i = 1; i < rows.length; i++) {
-
-        const increase =
-            rows[i].kg -
-            rows[i - 1].kg;
-
-        if (increase >= minimumRefillKg)
-            refillIndex = i;
-    }
-
-    return refillIndex;
-}
-
-
-function reduceSiloHistoryPoints(rows, maxPoints = 40) {
-
-    if (rows.length <= maxPoints)
-        return rows;
-
-    const reduced = [];
-
-    for (let i = 0; i < maxPoints; i++) {
-
-        const index =
-            Math.round(
-                i *
-                (rows.length - 1) /
-                (maxPoints - 1)
-            );
-
-        if (
-            !reduced.length ||
-            reduced[
-                reduced.length - 1
-            ] !== rows[index]
-        ) {
-            reduced.push(rows[index]);
-        }
-    }
-
-    return reduced;
-}
-
 
 async function updateSiloForecast() {
-
-    console.log(
-        "[SILO TIMING] updateSiloForecast called",
-        Math.round(
-            performance.now() -
-            woodySiloPageLoadTime
-        ) + " ms",
-        {
-            siloForecastBusy,
-            woodyPelletOverviewBusy
-        }
-    );
-
-    if (siloForecastBusy) {
-        console.log(
-            "[SILO TIMING] forecast already running"
-        );
-
-        return;
-    }
-
-    if (woodyPelletOverviewBusy) {
-
-        console.log(
-            "[SILO TIMING] overview busy - retry in 250 ms"
-        );
-
-        setTimeout(
-            updateSiloForecast,
-            250
-        );
-
-        return;
-    }
-
-    const woodySiloRunStart =
-        performance.now();
-
-    console.log(
-        "[SILO TIMING] forecast START",
-        Math.round(
-            woodySiloRunStart -
-            woodySiloPageLoadTime
-        ) + " ms after page load"
-    );
-
-    const canvas =
-        document.getElementById(
-            "siloForecastChart"
-        );
-
-    const contentEl =
-        document.getElementById(
-            "magazineContent"
-        );
-
-    if (!canvas || !contentEl)
-        return;
-
-    const currentKg =
-        siloNumber(
-            contentEl.textContent
-        );
-
-    if (
-        currentKg === null ||
-        currentKg < 0
-    ) {
-
-        /*
-         * Live magazine content may not be populated yet during
-         * the first milliseconds after page load.
-         *
-         * Retry shortly instead of waiting for the next
-         * 15-second silo interval.
-         */
-        console.log(
-            "[SILO TIMING] live magazine content not ready - retry in 250 ms"
-        );
-
-        setTimeout(
-            updateSiloForecast,
-            250
-        );
-
-        return;
-    }
-
+    if (siloForecastBusy) return;
+    const canvas = document.getElementById("siloForecastChart");
+    if (!canvas) return;
     siloForecastBusy = true;
 
     try {
-
-        const woodyHistoryStart =
-            performance.now();
-
-        let serverSiloSettings = null;
-
-        try {
-
-            const settingsResponse =
-                await fetch(
-                    API + "/settings/silo",
-                    { cache: "no-store" }
-                );
-
-            if (settingsResponse.ok) {
-                serverSiloSettings =
-                    await settingsResponse.json();
-            }
-
-        } catch(error) {
-
-            console.debug(
-                "Server silo refill:",
-                error
-            );
+        const response = await fetch(API + "/silo/forecast", {
+            cache: "no-store"
+        });
+        if (!response.ok) {
+            throw new Error("Silo forecast API returned HTTP " + response.status);
         }
 
-        const rawSiloHistory =
-            await getSiloHistory();
+        const data = await response.json();
+        woodySiloForecastTimeZone = data.timezone || "UTC";
 
-        const siloHistory =
-            cleanSiloHistoryForForecast(
-                rawSiloHistory
-            );
+        const dailyEl = document.getElementById("siloDailyConsumption");
+        const refillEl = document.getElementById("siloLastRefill");
+        const emptyEl = document.getElementById("siloEmptyDate");
+        const daysEl = document.getElementById("siloDaysRemaining");
 
-        console.log(
-            "[SILO FORECAST] history:",
-            rawSiloHistory.length,
-            "raw rows,",
-            siloHistory.length,
-            "forecast rows"
-        );
-
-        console.log(
-            "[SILO TIMING] history DONE",
-            Math.round(
-                performance.now() -
-                woodyHistoryStart
-            ) + " ms",
-            "total",
-            Math.round(
-                performance.now() -
-                woodySiloRunStart
-            ) + " ms"
-        );
-
-        const dailyEl =
-            document.getElementById(
-                "siloDailyConsumption"
-            );
-
-        const emptyEl =
-            document.getElementById(
-                "siloEmptyDate"
-            );
-
-        const lastRefillEl =
-            document.getElementById(
-                "siloLastRefill"
-            );
-
-        const now =
-            new Date();
-
-
-        /*
-         * Last refill is authoritative server-side state.
-         *
-         * The backend detects a significant Magazine content
-         * increase and persists the timestamp in silo_settings.json.
-         * All browsers therefore use exactly the same refill anchor.
-         */
-        let anchorIndex = -1;
-
-        let anchorDate = null;
-        let anchorKg = null;
-
-        const serverRefillAt =
-            serverSiloSettings?.last_refill_at;
-
-        const serverRefillKg =
-            siloNumber(
-                serverSiloSettings
-                    ?.last_refill_level_kg
-            );
-
-        if (serverRefillAt) {
-
-            const parsed =
-                new Date(serverRefillAt);
-
-            if (
-                !Number.isNaN(
-                    parsed.getTime()
-                )
-            ) {
-                anchorDate = parsed;
-                anchorKg = serverRefillKg;
-            }
+        const daily = Number(data.daily_consumption_kg);
+        if (dailyEl) {
+            dailyEl.textContent = Number.isFinite(daily) && daily > 0
+                ? daily.toFixed(2)
+                : "--";
+        }
+        if (refillEl) {
+            const refillLevel = siloNumber(data.last_refill_level_kg);
+            refillEl.textContent = data.refill_documented && data.last_refill_at
+                ? siloFormatDateTime(data.last_refill_at) +
+                    (refillLevel !== null ? " · " + refillLevel.toFixed(0) + " kg" : "")
+                : "--";
         }
 
-        /*
-         * Locate the server anchor in the browser history only
-         * for drawing the actual-history section of the chart.
-         */
-        if (
-            anchorDate &&
-            siloHistory.length
-        ) {
+        const generatedMs = Date.parse(data.generated_at);
+        let emptyMs = data.estimated_empty_at
+            ? Date.parse(data.estimated_empty_at)
+            : NaN;
+        const currentKg = siloNumber(data.current_kg);
+        const forecastValid =
+            data.current_fresh === true &&
+            currentKg !== null &&
+            Number.isFinite(daily) &&
+            daily > 0 &&
+            Number.isFinite(emptyMs);
 
-            const target =
-                anchorDate.getTime();
-
-            let bestDistance =
-                Number.POSITIVE_INFINITY;
-
-            for (
-                let i = 0;
-                i < siloHistory.length;
-                i++
-            ) {
-
-                const distance =
-                    Math.abs(
-                        siloHistory[i]
-                            .date
-                            .getTime() -
-                        target
-                    );
-
-                if (
-                    distance <
-                    bestDistance
-                ) {
-                    bestDistance =
-                        distance;
-
-                    anchorIndex = i;
-                }
-            }
+        if (forecastValid && currentKg > 0 && emptyMs < generatedMs) {
+            // Final client-side guard; backend also enforces this invariant.
+            emptyMs = generatedMs;
         }
-
-        /*
-         * No significant refill has yet been recorded.
-         * Use the oldest available history for forecasting,
-         * but do not invent a Last refill date.
-         */
-        if (!anchorDate) {
-
-            if (siloHistory.length) {
-
-                anchorIndex = 0;
-
-                anchorDate =
-                    siloHistory[0].date;
-
-                anchorKg =
-                    siloHistory[0].kg;
-
-            } else {
-
-                anchorDate = now;
-                anchorKg = currentKg;
-            }
-        }
-
-        if (
-            anchorKg === null ||
-            !Number.isFinite(anchorKg)
-        ) {
-            anchorKg = currentKg;
-        }
-
-
-        /*
-         * Protect against invalid timestamps.
-         */
-        if (
-            !(anchorDate instanceof Date) ||
-            Number.isNaN(anchorDate.getTime())
-        ) {
-            anchorDate = now;
-        }
-
-
-        /*
-         * Forecast consumption is based on the complete current
-         * silo period: from the latest refill until NOW.
-         *
-         * This means today's live pellet consumption immediately
-         * affects the estimated empty date.
-         */
-        const woodyConsumptionStart =
-            performance.now();
-
-        const consumedSinceRefill =
-            await getPelletConsumptionBetween(
-                anchorDate,
-                now
-            );
-
-        console.log(
-            "[SILO TIMING] consumption DONE",
-            Math.round(
-                performance.now() -
-                woodyConsumptionStart
-            ) + " ms",
-            "total",
-            Math.round(
-                performance.now() -
-                woodySiloRunStart
-            ) + " ms"
-        );
-
-        const elapsedDays =
-            Math.max(
-                (
-                    now.getTime() -
-                    anchorDate.getTime()
-                ) / 86400000,
-                1 / 24
-            );
-
-
-        /*
-         * Preferred source:
-         * calculated pellet consumption since the real refill.
-         */
-        let daily = null;
-        let forecastSource = "none";
-
-        if (
-            consumedSinceRefill !== null &&
-            Number.isFinite(
-                consumedSinceRefill
-            ) &&
-            consumedSinceRefill > 0
-        ) {
-
-            daily =
-                consumedSinceRefill /
-                elapsedDays;
-
-            forecastSource =
-                "consumption since refill";
-        }
-
-
-        /*
-         * Fallback 1:
-         * existing seven-day pellet consumption.
-         */
-        if (
-            daily === null ||
-            !Number.isFinite(daily) ||
-            daily <= 0
-        ) {
-
-            const sevenDayConsumption =
-                await getSevenDayPelletConsumption();
-
-            if (
-                sevenDayConsumption !== null &&
-                Number.isFinite(
-                    sevenDayConsumption
-                ) &&
-                sevenDayConsumption > 0
-            ) {
-
-                daily =
-                    sevenDayConsumption / 7;
-
-                forecastSource =
-                    "7 day consumption";
-            }
-        }
-
-
-        /*
-         * Fallback 2:
-         * derive average consumption from the clean silo-content
-         * decrease.
-         */
-        if (
-            (
-                daily === null ||
-                !Number.isFinite(daily) ||
-                daily <= 0
-            ) &&
-            Number.isFinite(anchorKg) &&
-            Number.isFinite(currentKg) &&
-            anchorKg > currentKg
-        ) {
-
-            daily =
-                (
-                    anchorKg -
-                    currentKg
-                ) /
-                elapsedDays;
-
-            forecastSource =
-                "magazine content decrease";
-        }
-
-
-        console.log(
-            "[SILO FORECAST] source:",
-            forecastSource,
-            "daily:",
-            daily,
-            "kg/day"
-        );
-
-        if (
-            daily === null ||
-            !Number.isFinite(daily) ||
-            daily <= 0
-        ) {
-
-            if (dailyEl)
-                dailyEl.textContent = "--";
-
-            if (emptyEl)
-                emptyEl.textContent = "--";
-
-            if (lastRefillEl)
-                lastRefillEl.textContent =
-                    formatSiloDateTime(anchorDate);
-
-            if (siloForecastChart) {
-                siloForecastChart.destroy();
-                siloForecastChart = null;
-            }
-
-            return;
-        }
-
-        if (dailyEl)
-            dailyEl.textContent =
-                daily.toFixed(2);
-
-        /*
-         * History displayed in the chart begins at the fixed
-         * Magazine content anchor.
-         */
-        let actualRows =
-            anchorIndex >= 0
-                ? siloHistory.slice(anchorIndex)
-                : [];
-
-        actualRows =
-            reduceSiloHistoryPoints(
-                actualRows,
-                40
-            );
-
-
-        /*
-         * Make sure the first point is exactly the anchor.
-         */
-        if (
-            !actualRows.length ||
-            actualRows[0].date.getTime() !==
-                anchorDate.getTime()
-        ) {
-            actualRows.unshift({
-                date: anchorDate,
-                kg: anchorKg
-            });
-        }
-
-
-        /*
-         * Add the current live value at the current time.
-         */
-        if (
-            !actualRows.length ||
-            Math.abs(
-                actualRows[
-                    actualRows.length - 1
-                ].date.getTime() -
-                now.getTime()
-            ) > 30000
-        ) {
-
-            actualRows.push({
-                date: now,
-                kg: currentKg
-            });
-
-        } else {
-
-            actualRows[
-                actualRows.length - 1
-            ] = {
-                date: now,
-                kg: currentKg
-            };
-        }
-
-
-        /*
-         * Estimated empty date is calculated from NOW and the
-         * current live silo content.
-         *
-         * The graph start remains fixed at anchorDate.
-         */
-        const daysToEmpty =
-            currentKg / daily;
-
-        const emptyDate =
-            new Date(
-                now.getTime() +
-                daysToEmpty * 86400000
-            );
-
-        const daysRemainingEl =
-            document.getElementById(
-                "siloDaysRemaining"
-            );
-
-        if (daysRemainingEl) {
-            daysRemainingEl.textContent =
-                Math.ceil(daysToEmpty);
-        }
-
 
         if (emptyEl) {
-
-            emptyEl.textContent =
-                emptyDate.toLocaleDateString(
-                    undefined,
-                    {
-                        day: "2-digit",
-                        month: "short",
-                        year: "numeric"
-                    }
-                );
+            emptyEl.textContent = forecastValid
+                ? siloFormatDateTime(new Date(emptyMs))
+                : "--";
+        }
+        if (daysEl) {
+            daysEl.textContent = forecastValid
+                ? String(Math.ceil(Math.max(0, Number(data.days_remaining))))
+                : "--";
         }
 
-
-        /*
-         * The anchor is the latest Magazine content update.
-         */
-        if (lastRefillEl) {
-            /*
-             * Last refill is determined only from the actual
-             * magazine_content history.
-             *
-             * Browser localStorage must never override the
-             * calculated refill date.
-             */
-            lastRefillEl.textContent =
-                serverSiloSettings
-                    ?.last_refill_at
-                    ? formatSiloDateTime(
-                        new Date(
-                            serverSiloSettings
-                                .last_refill_at
-                        )
-                    )
-                    : "--";
-        }
-
-
-        /*
-         * Chart.js data uses real timestamps.
-         *
-         * This is important: the horizontal position is now
-         * determined by actual elapsed time, not by the number
-         * of samples.
-         */
-        const actualData =
-            actualRows.map(
-                row => ({
-                    x: row.date.getTime(),
-                    y: Number(
-                        row.kg.toFixed(1)
-                    )
-                })
-            );
-
-
-        /*
-         * Forecast begins exactly at Today/current live value
-         * and ends exactly at the estimated empty date.
-         */
-        const forecastPointCount =
-            Math.min(
-                30,
-                Math.max(
-                    8,
-                    Math.ceil(daysToEmpty) + 1
-                )
-            );
-
-        const forecastData = [];
-
-        forecastData.push({
-            x: now.getTime(),
-            y: Number(
-                currentKg.toFixed(1)
+        const history = Array.isArray(data.history) ? data.history : [];
+        const actualRows = history
+            .map(row => ({
+                x: Date.parse(row.timestamp),
+                y: Number(row.value)
+            }))
+            .filter(row =>
+                Number.isFinite(row.x) &&
+                Number.isFinite(row.y) &&
+                row.y >= 0
             )
-        });
+            .sort((a, b) => a.x - b.x);
 
-        for (
-            let i = 1;
-            i < forecastPointCount;
-            i++
-        ) {
-
-            const fraction =
-                i /
-                (forecastPointCount - 1);
-
-            const timestamp =
-                now.getTime() +
-                (
-                    emptyDate.getTime() -
-                    now.getTime()
-                ) *
-                fraction;
-
-            const kg =
-                Math.max(
-                    0,
-                    currentKg *
-                    (1 - fraction)
-                );
-
-            forecastData.push({
-                x: timestamp,
-                y: Number(
-                    kg.toFixed(1)
-                )
-            });
+        let anchorMs = generatedMs;
+        if (data.refill_documented && data.last_refill_at) {
+            const refillMs = Date.parse(data.last_refill_at);
+            if (Number.isFinite(refillMs)) anchorMs = refillMs;
         }
 
-        forecastData[
-            forecastData.length - 1
-        ] = {
-            x: emptyDate.getTime(),
-            y: 0
-        };
-
-
-        /*
-         * Vertical Today marker.
-         *
-         * Because the X axis is linear time, Today moves
-         * naturally from the fixed Magazine content date
-         * toward Estimated empty.
-         */
-        const todayMarker = {
-
-            id: "siloTodayMarker",
-
-            afterDraw(chart) {
-
-                const xScale =
-                    chart.scales.x;
-
-                const chartArea =
-                    chart.chartArea;
-
-                if (
-                    !xScale ||
-                    !chartArea
-                )
-                    return;
-
-                const x =
-                    xScale.getPixelForValue(
-                        now.getTime()
-                    );
-
-                if (
-                    x < chartArea.left ||
-                    x > chartArea.right
-                )
-                    return;
-
-                const ctx =
-                    chart.ctx;
-
-                ctx.save();
-
-                ctx.beginPath();
-                ctx.setLineDash([4, 4]);
-                ctx.strokeStyle =
-                    "rgba(255,255,255,.35)";
-                ctx.lineWidth = 1;
-
-                ctx.moveTo(
-                    x,
-                    chartArea.top
-                );
-
-                ctx.lineTo(
-                    x,
-                    chartArea.bottom
-                );
-
-                ctx.stroke();
-
-                ctx.setLineDash([]);
-
-                ctx.fillStyle =
-                    "rgba(255,255,255,.75)";
-
-                ctx.font =
-                    "11px sans-serif";
-
-                ctx.textAlign =
-                    "center";
-
-                ctx.fillText(
-                    "Today",
-                    x,
-                    chartArea.top + 12
-                );
-
-                ctx.restore();
+        const plottedActual = data.refill_documented
+            ? actualRows.filter(row => row.x >= anchorMs)
+            : [];
+        const actualData = plottedActual.map(row => ({x: row.x, y: Number(row.y.toFixed(1))}));
+        const forecastData = [];
+        if (forecastValid) {
+            const currentPoint = {
+                x: generatedMs,
+                y: Number(Math.max(0, currentKg).toFixed(1))
+            };
+            if (actualData.length && actualData[actualData.length - 1].x === generatedMs) {
+                actualData[actualData.length - 1] = currentPoint;
+            } else {
+                actualData.push(currentPoint);
             }
-        };
-
+            forecastData.push({
+                x: generatedMs,
+                y: Number(Math.max(0, currentKg).toFixed(1))
+            });
+            if (emptyMs > generatedMs) {
+                forecastData.push({x: emptyMs, y: 0});
+            }
+        }
 
         if (siloForecastChart) {
             siloForecastChart.destroy();
             siloForecastChart = null;
         }
 
+        if (!Number.isFinite(generatedMs)) {
+            setSiloForecastUnavailable();
+            return;
+        }
 
-        siloForecastChart =
-            new Chart(
-                canvas.getContext("2d"),
-                {
-                    type: "line",
+        let minX = Number.isFinite(anchorMs) ? anchorMs : generatedMs;
+        let maxX = forecastValid ? emptyMs : generatedMs;
+        if (maxX <= minX) maxX = minX + 86400000;
 
-                    data: {
+        const todayMarker = {
+            id: "siloTodayMarker",
+            afterDraw(chart) {
+                const xScale = chart.scales.x;
+                const area = chart.chartArea;
+                if (!xScale || !area) return;
+                const x = xScale.getPixelForValue(generatedMs);
+                if (x < area.left || x > area.right) return;
+                const ctx = chart.ctx;
+                ctx.save();
+                ctx.beginPath();
+                ctx.setLineDash([4, 4]);
+                ctx.strokeStyle = "rgba(255,255,255,.35)";
+                ctx.lineWidth = 1;
+                ctx.moveTo(x, area.top);
+                ctx.lineTo(x, area.bottom);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = "rgba(255,255,255,.75)";
+                ctx.font = "11px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText("Today", x, area.top + 12);
+                ctx.restore();
+            }
+        };
 
-                        datasets: [
-                            {
-                                label:
-                                    "Actual silo content",
-                                data:
-                                    actualData,
-                                parsing: false,
-                                borderWidth: 2,
-                                pointRadius: 0,
-                                pointHoverRadius: 4,
-                                tension: 0.15,
-                                spanGaps: false,
-
-                                /*
-                                 * Fill from the actual silo-content
-                                 * curve down to zero. Together with
-                                 * the forecast fill this forms one
-                                 * continuous silo "curtain".
-                                 */
-                                fill: "origin",
-                                backgroundColor:
-                                    "rgba(255,255,255,.18)"
-                            },
-                            {
-                                label:
-                                    "Estimated silo content",
-                                data:
-                                    forecastData,
-                                parsing: false,
-                                borderWidth: 2,
-                                borderDash: [6, 4],
-                                pointRadius: 0,
-                                pointHoverRadius: 4,
-                                tension: 0.15,
-                                spanGaps: false,
-
-                                /*
-                                 * Forecast continues the curtain from
-                                 * the current live silo level all the
-                                 * way to zero at Estimated empty.
-                                 */
-                                fill: "origin",
-                                backgroundColor:
-                                    "rgba(255,255,255,.055)"
-                            }
-                        ]
+        siloForecastChart = new Chart(canvas.getContext("2d"), {
+            type: "line",
+            data: {
+                datasets: [
+                    {
+                        label: "Actual silo content",
+                        data: actualData,
+                        parsing: false,
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        tension: 0.15,
+                        spanGaps: false,
+                        fill: "origin",
+                        backgroundColor: "rgba(255,255,255,.18)"
                     },
-
-                    plugins: [
-                        todayMarker
-                    ],
-
-                    options: {
-
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        animation: false,
-
-                        interaction: {
-                            intersect: false,
-                            mode: "nearest"
-                        },
-
-                        plugins: {
-
-                            legend: {
-                                display: false
+                    {
+                        label: "Estimated silo content",
+                        data: forecastData,
+                        parsing: false,
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        tension: 0,
+                        spanGaps: false,
+                        fill: "origin",
+                        backgroundColor: "rgba(255,255,255,.055)"
+                    }
+                ]
+            },
+            plugins: [todayMarker],
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                interaction: {intersect: false, mode: "nearest"},
+                plugins: {
+                    legend: {display: false},
+                    tooltip: {
+                        callbacks: {
+                            title(items) {
+                                if (!items || !items.length) return "";
+                                return siloFormatDateTime(new Date(items[0].parsed.x));
                             },
-
-                            tooltip: {
-
-                                callbacks: {
-
-                                    title(items) {
-
-                                        if (
-                                            !items ||
-                                            !items.length
-                                        )
-                                            return "";
-
-                                        const timestamp =
-                                            items[0].parsed.x;
-
-                                        return formatSiloDateTime(
-                                            new Date(timestamp)
-                                        );
-                                    },
-
-                                    label(context) {
-
-                                        if (
-                                            context.parsed.y === null
-                                        )
-                                            return "";
-
-                                        return (
-                                            context.dataset.label +
-                                            ": " +
-                                            context.parsed.y
-                                                .toFixed(1) +
-                                            " kg"
-                                        );
-                                    }
-                                }
-                            }
-                        },
-
-                        scales: {
-
-                            x: {
-
-                                type: "linear",
-
-                                min:
-                                    anchorDate.getTime(),
-
-                                max:
-                                    emptyDate.getTime(),
-
-                                grid: {
-                                    color:
-                                        "rgba(255,255,255,.035)"
-                                },
-
-                                ticks: {
-
-                                    maxTicksLimit: 7,
-
-                                    callback(value) {
-
-                                        return formatSiloDate(
-                                            new Date(value)
-                                        );
-                                    }
-                                }
-                            },
-
-                            y: {
-
-                                beginAtZero: true,
-
-                                title: {
-                                    display: true,
-                                    text: "kg"
-                                },
-
-                                grid: {
-                                    color:
-                                        "rgba(255,255,255,.045)"
-                                }
+                            label(context) {
+                                if (context.parsed.y === null) return "";
+                                return context.dataset.label + ": " + context.parsed.y.toFixed(1) + " kg";
                             }
                         }
                     }
+                },
+                scales: {
+                    x: {
+                        type: "linear",
+                        min: minX,
+                        max: maxX,
+                        grid: {color: "rgba(255,255,255,.035)"},
+                        ticks: {
+                            maxTicksLimit: 7,
+                            callback(value) {
+                                return siloFormatDate(value);
+                            }
+                        }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        title: {display: true, text: "kg"},
+                        grid: {color: "rgba(255,255,255,.045)"}
+                    }
                 }
-            );
-
-    } catch(error) {
-
-        console.error(
-            "Silo forecast:",
-            error
-        );
-
+            }
+        });
+    } catch (error) {
+        console.error("Silo forecast:", error);
+        setSiloForecastUnavailable();
     } finally {
-
-        console.log(
-            "[SILO TIMING] forecast FINISHED",
-            Math.round(
-                performance.now() -
-                woodySiloRunStart
-            ) + " ms runtime",
-            Math.round(
-                performance.now() -
-                woodySiloPageLoadTime
-            ) + " ms after page load"
-        );
-
         siloForecastBusy = false;
     }
 }
-
-
-
 let burnerCommandBusy = false;
 
 function burnerIsRunning(mode) {
@@ -27734,12 +26594,13 @@ function updateBurnerControlButton() {
                     : "START";
     }
 
+    applyBurnerPresentation();
 }
 
 
 async function toggleBurner() {
 
-    if (burnerCommandBusy)
+    if (burnerCommandBusy || (burnerPresentation?.blocked && !burnerIsRunning(burnerPresentation.mode)))
         return;
 
     const mode =
@@ -27827,6 +26688,52 @@ async function toggleBurner() {
 // CONTROLLER SETTINGS
 // ============================================================
 
+
+function applyBurnerPresentation() {
+    let p = burnerPresentation;
+    if (!p) return;
+    if (p.observed_at && (!Number.isFinite(Date.parse(p.observed_at)) || Date.now()-Date.parse(p.observed_at)>120000))
+        p = {state:'unknown',label:'Ukendt status',blocked:true,mode:null};
+    const status = document.getElementById('burnerStatus');
+    document.getElementById('burnerHeatWait')?.remove();
+    if (status) {
+        status.textContent = p.state === 'waiting_heat' ? 'VENTER' : p.label;
+        status.title = p.label;
+        status.style.whiteSpace = 'nowrap';
+        status.style.overflow = 'hidden';
+        status.style.textOverflow = 'ellipsis';
+        status.style.removeProperty('font-size');
+    }
+    if (p.state === 'waiting_heat') {
+        const field = document.querySelector('.woody-burner-timer-field');
+        if (field) {
+            field.style.position = 'relative';
+            const overlay = document.createElement('div');
+            overlay.id = 'burnerHeatWait';
+            overlay.title = field.textContent.trim();
+            Object.assign(overlay.style, {position:'absolute',inset:'1px',borderRadius:'inherit',
+                background:'#1f2933',padding:'5px',display:'flex',flexDirection:'column',
+                justifyContent:'center',fontSize:'10px',lineHeight:'13px',textAlign:'left',
+                whiteSpace:'normal',overflow:'hidden',zIndex:'1'});
+            const label = document.createElement('span');
+            label.className = 'burner-wait-label';
+            label.textContent = p.label;
+            label.style.color = '#fbbf24';
+            const detail = document.createElement('span');
+            detail.id = 'burnerStatusDetail';
+            detail.textContent = `${p.temperature.toFixed(1)} \u00b0C`;
+            const threshold = document.createElement('span');
+            threshold.textContent = `Start <${p.start_threshold.toFixed(1)} \u00b0C`;
+            overlay.append(label, detail, threshold);
+            field.appendChild(overlay);
+        }
+    }
+    const button = document.getElementById('burnerControlButton');
+    if (button && (p.state === 'unknown' || (p.blocked && !burnerIsRunning(p.mode)))) {
+        button.disabled = true;
+        button.title = 'Afventer verificeret controllerstatus eller manuel gennemgang';
+    }
+}
 const controllerNames = {
 
     boiler_temp_set: "Boiler temperature",
@@ -28244,7 +27151,7 @@ async function saveSiloRefill() {
 
     try {
         const url = "/api/v1/controller/settings/magazine_content?value="
-            + encodeURIComponent(kg);
+            + encodeURIComponent(kg) + "&refill=true";
         const response = await fetch(url, {
             method: "POST", cache: "no-store"
         });
@@ -28252,9 +27159,23 @@ async function saveSiloRefill() {
         if (!response.ok) {
             throw new Error(result.detail || "Controller afviste værdien");
         }
-        status.textContent = "Gemt: " + (result.value ?? kg) + " kg";
-        input.value = "";
+        const confirmedKg = Number(result.value);
+        const shownKg = Number.isFinite(confirmedKg) ? confirmedKg : kg;
+        if (result.refill_recorded) {
+            status.textContent = "Gemt: " + shownKg.toFixed(1) + " kg · genopfyldning registreret";
+            input.value = "";
+        } else if (result.refill_pending) {
+            status.textContent = "Påfyldning sendt; afventer stabile controlleraflæsninger.";
+            input.value = "";
+        } else if (result.refill_pending) {
+            status.textContent = "Påfyldning sendt; afventer stabile controlleraflæsninger.";
+            input.value = "";
+        } else {
+            status.textContent = "Indhold gemt, men genopfyldning ikke registreret: "
+                + (result.refill_error || "controllerens aflæsning kunne ikke bekræftes");
+        }
         await loadLive();
+        await updateSiloForecast();
     } catch (error) {
         status.textContent = "Ikke gemt: " + error.message;
     } finally {
@@ -28282,6 +27203,7 @@ async function initialize() {
         loadStatus(),
         loadTimezoneSettings(),
         loadCleaningSettings(),
+        loadCleaningAnalysis(),
         loadAdvancedTimerSettings(),
         loadTimerHeatOverlay(),
         loadWeatherCompensationStatus(),
@@ -28376,6 +27298,8 @@ loadPelletPrice();
 loadFeederSettings();
 loadSiloCapacity();
 
+
+setInterval(loadCleaningAnalysis, 60000);
 </script>
 
 
@@ -29228,7 +28152,9 @@ async function loadSystemInfo() {
             if (data.storage_warning) {
                 storageWarning.style.display = 'block';
                 storageWarning.textContent =
-                    `⚠ Storage warning: SD card usage is ${data.sd_used_percent}%`;
+                    data.storage_critical
+                        ? `🚨 Critical storage alarm: SD card usage is ${data.sd_used_percent}%`
+                        : `⚠ Storage warning: SD card usage is ${data.sd_used_percent}%`;
             } else {
                 storageWarning.style.display = 'none';
                 storageWarning.textContent = '';
@@ -32556,6 +31482,19 @@ document.addEventListener(
 })();
 </script>
 
+
+<dialog id="cleaningDetails" class="cleaning-details" aria-labelledby="cleaningDetailsTitle">
+    <form method="dialog" class="cleaning-details-heading">
+        <h2 id="cleaningDetailsTitle">Cleaning Indicator</h2><button type="submit" aria-label="Close cleaning details">Close</button>
+    </form>
+    <div id="cleaningDetailsContent"></div>
+    <div class="cleaning-details-actions">
+        <button type="button" data-clean-target="boiler" onclick="registerCleaning('boiler')">Reset Boiler Cleaning</button>
+        <button type="button" data-clean-target="grate" onclick="registerCleaning('grate')">Reset Grate Cleaning</button>
+        <button type="button" data-clean-target="both" onclick="registerCleaning('both')">Reset Boiler and Grate</button>
+    </div>
+</dialog>
+
 </body>
 </html>
 
@@ -34664,6 +33603,37 @@ document.addEventListener(
         padding: 6px 4px !important;
     }
 }
+
+/* One compact indicator shares the existing Cleaning footer in both designs. */
+.burner-modern-card .burner-cleaning-bottom { right: 16px; gap: 8px; min-width: 0; }
+.burner-cleaning-bottom > .burner-cleaning-button { flex-shrink: 0; }
+.burner-cleaning-bottom > #burnerCleaningStatus { flex-shrink: 0; line-height: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cleaning-indicator[hidden] { display: none; }
+.cleaning-indicator {
+    position: static; flex: 0 1 200px; min-width: 120px;
+    box-sizing: border-box; height: 29px; width: 200px; max-width: 200px;
+    margin: 0 0 0 auto; padding: 1px 6px; border: 1px solid #334155; border-radius: 5px;
+    background: #101e2deb; color: #cbd5e1; cursor: pointer; text-align: left;
+}
+.cleaning-row { display: grid; grid-template-columns: 34px minmax(16px,1fr) 82px; gap: 4px; align-items: center; font-size: 10px; line-height: 12px; }
+.cleaning-value { text-align: right; }
+.cleaning-bar { height: 3px; border-radius: 2px; background: #334155; overflow: hidden; }
+.cleaning-bar::after { content: ""; display: block; height: 100%; width: var(--cleaning-fill,0%); background: #4ade80; }
+.cleaning-row[data-status="normal"] .cleaning-bar { background: #4ade8040; }
+.cleaning-row[data-status="approaching"] .cleaning-bar::after { background: #fbbf24; }
+.cleaning-row[data-status="recommended"] .cleaning-bar::after { background: #f87171; }
+.cleaning-row[data-status="check"] { color: #f87171; }
+.cleaning-indicator:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.cleaning-details { box-sizing: border-box; width: min(510px,calc(100vw - 24px)); max-height: 85vh; padding: 16px; border: 1px solid #475569; border-radius: 10px; background: #102031; color: #e2e8f0; font-size: 12px; }
+.cleaning-details::backdrop { background: #0009; }
+.cleaning-details-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cleaning-details h2 { margin: 0; font-size: 17px; }
+.cleaning-details h3 { font-size: 13px; margin: 12px 0 6px; }
+.cleaning-details p { line-height: 1.4; margin: 6px 0; overflow-wrap: anywhere; }
+.cleaning-details section { border-bottom: 1px solid #334155; padding-bottom: 8px; }
+.cleaning-details-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.cleaning-details button { padding: 6px 8px; border: 1px solid #475569; border-radius: 5px; background: #1e344a; color: #e2e8f0; cursor: pointer; }
+.cleaning-safety-warning { color: #f87171; font-weight: 700; }
 </style>
 
 <style id="woody-reliability-style">.live-data-status {

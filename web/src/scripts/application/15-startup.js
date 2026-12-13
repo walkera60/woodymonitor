@@ -18,6 +18,7 @@ async function initialize() {
         loadStatus(),
         loadTimezoneSettings(),
         loadCleaningSettings(),
+        loadCleaningAnalysis(),
         loadAdvancedTimerSettings(),
         loadTimerHeatOverlay(),
         loadWeatherCompensationStatus(),
@@ -112,3 +113,5 @@ loadPelletPrice();
 loadFeederSettings();
 loadSiloCapacity();
 
+
+setInterval(loadCleaningAnalysis, 60000);

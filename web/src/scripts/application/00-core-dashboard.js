@@ -234,6 +234,7 @@ document.addEventListener(
 const API = "/api/v1";
 
 let liveData = {};
+let burnerPresentation = null;
 // Display freshness follows the backend's existing 120-second snapshot window.
 const LIVE_STALE_AFTER_MS = 120000;
 let lastControllerTimestamp = null;
@@ -563,6 +564,7 @@ async function loadLive() {
         const data = await api("/live");
 
         liveData = data.values || {};
+        burnerPresentation = data.burner_presentation || null;
         const stamp = typeof data.timestamp === "string" && data.timestamp.trim() ? Date.parse(data.timestamp) : NaN;
         liveSnapshotHasTimestamp = Number.isFinite(stamp);
         if (liveSnapshotHasTimestamp) lastControllerTimestamp = stamp;
@@ -594,6 +596,7 @@ async function loadLive() {
         }
 
         try {
+            applyBurnerPresentation();
             renderLiveParameters();
         } catch(error) {
             console.error("Live parameters error:", error);
@@ -612,6 +615,8 @@ async function loadLive() {
     } catch(error) {
         console.error("Live API:",error);
         liveApiFailed = true;
+        burnerPresentation = {state:'unknown',label:'Ukendt status',blocked:true,mode:null};
+        applyBurnerPresentation();
         updateConnection(false);
     }
 }
@@ -976,20 +981,22 @@ let cleaningSettings = {
 };
 
 
-function cleaningDaysSince() {
+function cleaningDaysSince(component = "grate") {
+    const item = cleaningSettings.components?.[component];
+    const value = item ? item.last_cleaning : component === "grate" ? cleaningSettings.last_cleaning : null;
+    if (!value) return null;
+    const last = Date.parse(value);
+    if (!Number.isFinite(last)) return null;
+    // Use server time, advanced by monotonic elapsed time, independently of browser timezone/clock.
+    const anchor = cleaningSettings._receivedAt;
+    const now = Number.isFinite(anchor) && Number.isFinite(Date.parse(cleaningSettings.as_of))
+        ? Date.parse(cleaningSettings.as_of) + performance.now() - anchor : Date.now();
+    return Math.max(0, Math.floor((now - last) / 86400000));
+}
 
-    if (!cleaningSettings.last_cleaning)
-        return null;
-
-    const last =
-        new Date(cleaningSettings.last_cleaning);
-
-    if (Number.isNaN(last.getTime()))
-        return null;
-
-    return Math.floor(
-        (Date.now() - last.getTime()) / 86400000
-    );
+function acceptCleaningSettings(settings) {
+    cleaningSettings = settings;
+    cleaningSettings._receivedAt = performance.now();
 }
 
 
@@ -1010,10 +1017,18 @@ function updateCleaningStatus() {
 
     if (statusEl) {
 
-        statusEl.textContent =
-            days === null
-                ? "Not registered"
-                : `${days} day${days === 1 ? "" : "s"} ago`;
+        const label = name => {
+            const count = cleaningDaysSince(name);
+            return (name === "boiler" ? "Boiler " : "Grate ") +
+                (count === null ? "—" : `${count} day${count === 1 ? "" : "s"}`);
+        };
+        statusEl.replaceChildren(...["boiler", "grate"].map(name => {
+            const line = document.createElement("span");
+            line.style.display = "block";
+            line.textContent = label(name);
+            return line;
+        }));
+        statusEl.title = ["boiler", "grate"].map(label).join("; ");
     }
 
     if (!alarmEl)
@@ -1098,8 +1113,7 @@ async function loadCleaningSettings() {
         if (!response.ok)
             throw new Error(response.statusText);
 
-        cleaningSettings =
-            await response.json();
+        acceptCleaningSettings(await response.json());
 
         const intervalInput =
             document.getElementById(
@@ -1161,8 +1175,7 @@ async function saveCleaningInterval() {
         if (!response.ok)
             throw new Error(response.statusText);
 
-        cleaningSettings =
-            await response.json();
+        acceptCleaningSettings(await response.json());
 
         input.value =
             cleaningSettings.interval_days;
@@ -1184,63 +1197,162 @@ async function saveCleaningInterval() {
 
 
 function confirmRegisterCleaning() {
-    if (!confirm("Confirm cleaning registration?")) {
-        return;
-    }
-
-    registerCleaning();
+    openCleaningDetails();
 }
 
 
-async function registerCleaning() {
-
-    if (
-        !confirm(
-            "Register burner cleaning now?"
-        )
-    )
-        return;
-
+async function registerCleaning(target = "grate") {
+    // The previous backend accepts /cleaning but cannot classify its target.
+    // Never send a new-style registration until the analysis API is available.
+    if (!cleaningAnalysis?.components?.boiler || !cleaningAnalysis?.components?.grate) return;
+    if (!confirm("Register " + (target === "both" ? "boiler and grate" : target) + " cleaning now?")) return;
+    cleaningRegistrationPending = true;
+    updateCleaningActionButtons();
     try {
-
-        const response =
-            await fetch(
-                API + "/cleaning",
-                {
-                    method: "POST",
-                    cache: "no-store"
-                }
-            );
-
-        if (!response.ok)
-            throw new Error(response.statusText);
-
-        cleaningSettings =
-            await response.json();
-
+        const response = await fetch(API + "/cleaning?target=" + encodeURIComponent(target), {
+            method: "POST", cache: "no-store"
+        });
+        if (!response.ok) throw new Error(response.statusText);
+        acceptCleaningSettings(await response.json());
         updateCleaningStatus();
-
-        writeFrontendLog(
-            "BURNER",
-            "Cleaning",
-            "Burner cleaning registered"
-        );
-
-    } catch(error) {
-
-        console.error(
-            "Register cleaning:",
-            error
-        );
-
-        alert(
-            "Could not register cleaning."
-        );
+        await loadCleaningAnalysis(true);
+        writeFrontendLog("BURNER", "Cleaning", target + " cleaning registered");
+    } catch (error) {
+        alert("Could not register cleaning. Please try again.");
+    } finally {
+        cleaningRegistrationPending = false;
+        updateCleaningActionButtons();
     }
 }
 
 
+let cleaningAnalysis = null;
+let cleaningAnalysisLoading = false;
+let cleaningAnalysisRequest = null;
+let cleaningRegistrationPending = false;
 
+function updateCleaningActionButtons() {
+    const ready = cleaningAnalysis?.components?.boiler && cleaningAnalysis?.components?.grate && !cleaningRegistrationPending;
+    document.querySelectorAll("#cleaningDetails [data-clean-target]").forEach(button => button.disabled = !ready);
+}
+
+function renderCleaningIndicator() {
+    document.querySelectorAll(".cleaning-indicator").forEach(indicator => {
+        for (const name of ["boiler", "grate"]) {
+            const data = cleaningAnalysis?.components?.[name];
+            const row = indicator.querySelector('[data-component="' + name + '"]');
+            const hasPercent = Number.isFinite(data?.percent);
+            row.dataset.status = data?.status || "learning";
+            const calibration = data?.calibration;
+            row.querySelector(".cleaning-value").textContent = hasPercent ? data.percent + "%"
+                : data?.status === "check" ? "Check" : cleaningAnalysis?.unavailable ? "Unavailable"
+                : calibration ? "Kalibrerar " + calibration.stable_blocks + "/" + calibration.required_blocks : "Learning";
+            const bar = row.querySelector(".cleaning-bar");
+            const fill = hasPercent ? data.percent : calibration?.progress_percent || 0;
+            bar.style.setProperty("--cleaning-fill", fill + "%");
+            row.title = data?.reason || "Waiting for reliable cleaning analysis";
+        }
+    });
+}
+
+async function loadCleaningAnalysis(force = false) {
+    if (cleaningAnalysisRequest) {
+        await cleaningAnalysisRequest;
+        if (!force) return;
+    }
+    cleaningAnalysisRequest = fetchCleaningAnalysis();
+    try { await cleaningAnalysisRequest; }
+    finally { cleaningAnalysisRequest = null; }
+}
+
+async function fetchCleaningAnalysis() {
+    cleaningAnalysisLoading = true;
+    await loadCleaningSettings();
+    try {
+        const response = await fetch(API + "/cleaning/analysis", {cache: "no-store"});
+        if (!response.ok) throw new Error(response.statusText);
+        cleaningAnalysis = await response.json();
+    } catch (error) {
+        cleaningAnalysis = {unavailable:true};
+    } finally {
+        cleaningAnalysisLoading = false;
+        renderCleaningIndicator();
+        if (document.getElementById("cleaningDetails")?.open) renderCleaningDetails();
+    }
+}
+
+function renderCleaningDetails() {
+    updateCleaningActionButtons();
+    const content = document.getElementById("cleaningDetailsContent");
+    content.replaceChildren();
+    const line = (parent, text, tag = "p") => {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        parent.appendChild(element);
+        return element;
+    };
+    const temp = value => Number.isFinite(value) ? Math.round(value) + " °C" : "Learning";
+    const date = value => value ? new Date(value).toLocaleString() : "Not registered";
+    for (const [name, label] of [["boiler", "Boiler · Flue Gas Temperature"], ["grate", "Grate · Chute Temperature"]]) {
+        const data = cleaningAnalysis?.components?.[name];
+        const section = document.createElement("section");
+        content.appendChild(section);
+        line(section, label, "h3");
+        if (cleaningAnalysis?.unavailable) {
+            line(section, "Analysis unavailable. Please try again shortly.");
+            continue;
+        }
+        line(section, "Reference: " + temp(data?.reference_c) + " · Corrected current: " + temp(data?.corrected_current_c));
+        line(section, "Change from reference: " + (Number.isFinite(data?.drift_c) ? Math.round(data.drift_c) + " °C" : "Learning") +
+            " · Trend: " + (Number.isFinite(data?.trend_c_per_day) ? data.trend_c_per_day.toFixed(1) + " °C/day" : "Not enough reliable data"));
+        const prediction = data?.forecast;
+        line(section, "Next cleaning: " + (data?.status === "recommended" ? "Recommended after inspection"
+            : prediction ? "Approximately " + prediction.earliest_days + "–" + prediction.latest_days + " days"
+            : "No reliable forecast yet"));
+        line(section, "Last cleaned: " + date(cleaningSettings.components?.[name]?.last_cleaning));
+        const days = cleaningDaysSince(name);
+        line(section, "Cleaning Days: " + (days === null ? "Not registered" : `${days} day${days === 1 ? "" : "s"}`));
+        line(section, data?.reason || "Calibrating");
+        if (data?.calibration) {
+            const progress = data.calibration;
+            line(section, "Kalibrerar: " + progress.stable_blocks + "/" + progress.required_blocks +
+                " stable ten-minute measurements · " + progress.elapsed_hours.toFixed(1) + "/" +
+                progress.required_hours + " hours (" + progress.progress_percent + "%). " +
+                "Source: " + progress.sensor + ".");
+        }
+        if (Number.isFinite(data?.advisory_rise_c)) line(section,
+            "Index scale: 100% at a sustained corrected rise of " + data.advisory_rise_c +
+            " °C (advisory default; not a safety limit). Inspect before deciding to clean.");
+        if (data?.normalized_for) line(section, "Matched conditions: " + data.normalized_for.join(", ") +
+            " · Reference blocks: " + data.reference_blocks + " · Comparable blocks: " + data.comparable_blocks);
+        if (data?.influences) {
+            const associations = Object.entries(data.influences).filter(([,value]) => Number.isFinite(value));
+            if (associations.length) line(section, "Observed associations (correlation, not causation): " +
+                associations.map(([key,value]) => key + " " + value.toFixed(1)).join("; "));
+        }
+    }
+    if (cleaningAnalysis?.chute_warning) {
+        const warning = line(content, cleaningAnalysis.chute_warning.message);
+        warning.className = "cleaning-safety-warning";
+        warning.setAttribute("role", "alert");
+    }
+    line(content, "Percentages are an advisory temperature-drift index, not measured soot. Startup and unstable operation are excluded; runtime is inferred from power history. Existing controller alarms always apply.");
+    line(content, "Cleaning history", "h3");
+    const history = cleaningAnalysis?.history || cleaningSettings.history || [];
+    if (!history.length) line(content, "No classified cleaning registered.");
+    for (const event of [...history].reverse()) {
+        line(content, date(event.at) + " · " + (event.target === "both" ? "Boiler and Grate" : event.target) +
+            (event.note ? " · " + event.note : ""));
+    }
+}
+
+function openCleaningDetails() {
+    const dialog = document.getElementById("cleaningDetails");
+    if (!dialog) return;
+    renderCleaningDetails();
+    if (!dialog.open) dialog.showModal();
+    loadCleaningAnalysis();
+}
 
 
 function makeSettingsCardCollapsible(

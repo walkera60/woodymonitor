@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     page.wait_for_timeout(2500)
     print('PAGE ERRORS',errors)
     # Stop polling during deterministic display tests; no controller commands are sent.
-    page.evaluate('for(let i=1;i<10000;i++) clearInterval(i)')
+    page.evaluate('for(let i=1;i<10000;i++) clearInterval(i); burnerPresentation=null')
     result=[]
     for width in [320,360,390,520,700,768,1024,1440,1920]:
         page.set_viewport_size({'width':width,'height':1000})
@@ -80,8 +80,8 @@ with sync_playwright() as pw:
         assert boxes[2]['width']<boxes[1]['width'], boxes
 
         assert page.locator('#burnerNextSchedule').inner_text()=='Next Stop: Mon 22:15'
-        assert page.locator('#advancedTimerBurnerBadge').inner_text()=='Timer · Winter weekday plan'
-        assert page.locator('#weatherCompensationBurnerBadge').inner_text()=='Weather Comp. · Curve 3 · +30 min'
+        assert page.locator('#advancedTimerBurnerBadge').inner_text()=='Advanced Timer: Active'
+        assert page.locator('#weatherCompensationBurnerBadge').inner_text()=='Weather Compensation: Active · Curve 3 · +30 min'
         assert page.locator('#burnerExtendedRuntime').count()==0
         alignment=page.evaluate('''() => {
             const card=document.querySelector('.burner-modern-card');
@@ -178,10 +178,90 @@ with sync_playwright() as pw:
         assert not page.locator('#burnerAlarm').is_visible()
         assert page.locator('#burnerAlarmIcon').inner_text()=='✓'
 
+    # Configuration badges remain visible alongside the current Non-stop mode.
+    saved_models = page.evaluate('''() => ({timer:advancedTimerSettings, weather:weatherCompensationSettings})''')
+    def render_mode(curve, **extra):
+        page.evaluate('''data => {
+            advancedTimerSettings={enabled:true,test_mode:false,selected_plan_id:'winter',
+                plans:[{id:'winter',name:'Winter plan'}],decision:{
+                    source:'weather',weather_enabled:true,weather_available:true,weather_preview:false,
+                    weather_curve:data.curve,weather_full_day:data.curve===6,
+                    weather_extension_minutes:30,reason:'Weather Compensation curve '+data.curve,
+                    ...data.extra}};
+            updateAdvancedTimerBadge();
+        }''', {'curve':curve,'extra':extra})
+    for curve in range(1,6):
+        render_mode(curve)
+        field=page.locator('.woody-burner-timer-field')
+        assert len(re.findall(r'Curve '+str(curve)+r'\b',field.inner_text(),re.I))==1,field.inner_text()
+        assert not page.locator('#burnerNextSchedule').is_visible()
+    render_mode(6)
+    assert page.locator('#burnerNextSchedule').inner_text()=='Non-stop'
+    assert page.locator('#advancedTimerBurnerBadge').is_visible()
+    # An unrelated warning must still be visible in continuous operation.
+    render_mode(6,blocked_reason='Controller data unavailable or stale')
+    assert page.locator('#burnerControlNotice').inner_text()=='Controller data unavailable or stale'
+    render_mode(6,source='weather-last-valid',weather_available=False,using_last_valid_curve=True)
+    assert page.locator('#burnerNextSchedule').inner_text()=='Non-stop'
+    page.evaluate('''() => {weatherCompensationSettings={enabled:true,available:true,preview_mode:false,
+        active_curve:6,full_day:true,generated_at:new Date().toISOString()};}''')
+    render_mode(None,evaluation_pending=True,source='timer',weather_enabled=False,
+                weather_full_day=False,blocked_reason='Awaiting current engine evaluation',reason='Advanced Timer schedule')
+    assert page.locator('#burnerNextSchedule').inner_text()=='Non-stop'
+    assert not page.locator('#burnerControlNotice').is_visible()
+    page.evaluate('''() => {weatherCompensationSettings.generated_at='2000-01-01T00:00:00Z';updateAdvancedTimerBadge();}''')
+    assert 'Non-stop' not in page.locator('.woody-burner-timer-field').inner_text()
+    assert 'Awaiting' not in page.locator('.woody-burner-timer-field').inner_text()
+    # A real controller warning survives even when the engine is pending.
+    render_mode(None,evaluation_pending=True,source='timer',weather_enabled=False,
+                blocked_reason='Controller data unavailable or stale')
+    assert page.locator('#burnerControlNotice').inner_text()=='Controller data unavailable or stale'
+    render_mode(6,source='auto-live',weather_enabled=False)
+    assert 'Non-stop' not in page.locator('.woody-burner-timer-field').inner_text()
+    render_mode(6,summer_stop_active=True,source='summer-stop',reason='Summer Stop')
+    assert page.locator('#summerStopBurnerBadge').is_visible()
+    assert 'Non-stop' not in page.locator('.woody-burner-timer-field').inner_text()
+    # Even a stale Non-stop decision must not override disabled settings.
+    for timer_enabled, weather_enabled in [(True,True),(False,True),(True,False),(False,False)]:
+        page.evaluate("enabled => {weatherCompensationSettings={enabled};}", weather_enabled)
+        render_mode(6)
+        page.evaluate("enabled => {advancedTimerSettings.enabled=enabled;updateAdvancedTimerBadge();}", timer_enabled)
+        for badge, label, enabled in [
+            ('advancedTimerBurnerBadge','Advanced Timer',timer_enabled),
+            ('weatherCompensationBurnerBadge','Weather Compensation',weather_enabled),
+        ]:
+            locator = page.locator('#'+badge)
+            assert locator.is_visible()
+            assert locator.inner_text()==label+(': Active' if enabled else ': Inactive')
+            assert locator.evaluate('(e)=>getComputedStyle(e).color')==(
+                'rgb(74, 222, 128)' if enabled else 'rgb(156, 163, 175)')
+        assert page.locator('#burnerNextSchedule').is_visible()==(timer_enabled and weather_enabled)
+        if timer_enabled and weather_enabled:
+            assert page.locator('#burnerNextSchedule').inner_text()=='Non-stop'
+    # Preview, engine warnings and Summer Stop affect control, not configuration.
+    page.evaluate("() => {weatherCompensationSettings={enabled:true};}")
+    for overrides in [
+        {'weather_preview':True},
+        {'source':'auto-live','weather_enabled':False,'weather_configured_enabled':True},
+        {'source':'summer-stop','summer_stop_active':True},
+        {'blocked_reason':'Controller data unavailable or stale'},
+    ]:
+        render_mode(6, **overrides)
+        assert page.locator('#advancedTimerBurnerBadge').inner_text()=='Advanced Timer: Active'
+        assert page.locator('#weatherCompensationBurnerBadge').inner_text()=='Weather Compensation: Active'
+    # Without the weather API model, use configuration rather than live-control status.
+    page.evaluate("() => {weatherCompensationSettings=null;}")
+    render_mode(6,source='auto-live',weather_enabled=False,weather_configured_enabled=True)
+    assert page.locator('#weatherCompensationBurnerBadge').inner_text()=='Weather Compensation: Active'
+    render_mode(6,weather_configured_enabled=False,weather_enabled=False)
+    assert page.locator('#weatherCompensationBurnerBadge').inner_text()=='Weather Compensation: Inactive'
+    page.evaluate('''models => {advancedTimerSettings=models.timer;weatherCompensationSettings=models.weather;updateAdvancedTimerBadge();}''',saved_models)
+
     page.evaluate('''() => {advancedTimerSettings.enabled=false; updateAdvancedTimerBadge();}''')
     for id in ['advancedTimerBurnerBadge','weatherCompensationBurnerBadge']:
         assert page.locator('#'+id).is_visible()
-        assert page.locator('#'+id).evaluate('(e)=>getComputedStyle(e).color')=='rgb(156, 163, 175)'
+        expected = 'rgb(156, 163, 175)' if id=='advancedTimerBurnerBadge' else 'rgb(74, 222, 128)'
+        assert page.locator('#'+id).evaluate('(e)=>getComputedStyle(e).color')==expected
     assert page.locator('#burnerExtendedRuntime').count()==0
     page.evaluate('''() => {advancedTimerSettings.enabled=true;advancedTimerSettings.decision.next_transition.on=true;updateAdvancedTimerBadge();}''')
     assert page.locator('#burnerNextSchedule').inner_text()=='Next Start: Mon 22:15'
@@ -220,6 +300,7 @@ with sync_playwright() as pw:
     # Exercise the existing button handlers. The route above captures all writes.
     assert not any(path.startswith('/api/v1/controller/') for _,path in commands), commands
     commands.clear()
+    page.evaluate("loadLive=async()=>{};burnerPresentation=null")
     approve={'value':True}
     page.on('dialog',lambda dialog: dialog.accept() if approve['value'] else dialog.dismiss())
     page.evaluate("liveData={mode:'Stopped'};updateBurnerControlButton()")
@@ -240,4 +321,16 @@ with sync_playwright() as pw:
         page.evaluate('(s)=>{new Function(s)}',script)
     (artifacts/'burner-browser.json').write_text(json.dumps({'layouts':result,'page_errors':errors},indent=2),encoding='utf-8')
     print('PASS: nine widths, preserved Start width, content-sized Alarm width, inline cleaning warning, exact status colors, labels, plan/curve, extension, schedule/locks, alarms, start/stop/cancel handlers and JS syntax; all API writes mocked')
+    # Presentation must fit the existing status fields without resizing cards.
+    for design,width in ((d,w) for d in ('classic','visual') for w in (320,390,768,1440)):
+        page.evaluate("d=>{document.getElementById('burnerClassicBody').style.display=d==='classic'?'block':'none';document.getElementById('burnerVisualBody').style.display=d==='visual'?'block':'none'}",design)
+        page.set_viewport_size({'width':width,'height':1000})
+        before=page.locator('.burner-modern-card').bounding_box()
+        page.evaluate("burnerPresentation={state:'waiting_heat',label:'Venter på varmebehov',temperature:70,start_threshold:67,blocked:true,mode:'Stopped'};applyBurnerPresentation()")
+        assert page.locator('.burner-wait-label').text_content()=='Venter på varmebehov'
+        assert '67.0' in page.locator('#burnerHeatWait').text_content()
+        assert page.locator('#burnerControlButton').is_disabled()
+        after=page.locator('.burner-modern-card').bounding_box()
+        assert abs(before['height']-after['height'])<1,(width,before,after)
+    print('PASS: waiting presentation, dynamic threshold, blocked START and unchanged card height')
     browser.close()

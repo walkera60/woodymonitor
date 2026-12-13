@@ -303,6 +303,16 @@
         Cleaning
     </button>
     <span id="burnerCleaningStatus">--</span>
+<button type="button" class="cleaning-indicator" onclick="openCleaningDetails()"
+                            aria-label="Cleaning Indicator: Boiler and Grate details">
+                        <span class="cleaning-row" data-component="boiler" data-status="learning">
+                            <span>Boiler</span><span class="cleaning-bar" aria-hidden="true"></span><span class="cleaning-value">Learning</span>
+                        </span>
+                        <span class="cleaning-row" data-component="grate" data-status="learning">
+                            <span>Grate</span><span class="cleaning-bar" aria-hidden="true"></span><span class="cleaning-value">Learning</span>
+                        </span>
+                    </button>
+
 </div>
 
 <div id="burnerClassicBody" class="burner-card-mode-body">
@@ -458,7 +468,6 @@
 <div id="burnerVisualBody"
      class="burner-card-mode-body burner-visual-v2"
      style="display:none;">
-
     <div class="burner-plant-stage">
 
 
@@ -2696,6 +2705,19 @@
 
 <!-- WOODY INPUT REFRESH PROTECTION -->
 <script data-source="scripts/19-block.js"></script>
+
+
+<dialog id="cleaningDetails" class="cleaning-details" aria-labelledby="cleaningDetailsTitle">
+    <form method="dialog" class="cleaning-details-heading">
+        <h2 id="cleaningDetailsTitle">Cleaning Indicator</h2><button type="submit" aria-label="Close cleaning details">Close</button>
+    </form>
+    <div id="cleaningDetailsContent"></div>
+    <div class="cleaning-details-actions">
+        <button type="button" data-clean-target="boiler" onclick="registerCleaning('boiler')">Reset Boiler Cleaning</button>
+        <button type="button" data-clean-target="grate" onclick="registerCleaning('grate')">Reset Grate Cleaning</button>
+        <button type="button" data-clean-target="both" onclick="registerCleaning('both')">Reset Boiler and Grate</button>
+    </div>
+</dialog>
 
 </body>
 </html>

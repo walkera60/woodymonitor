@@ -62,7 +62,12 @@ def observed_state(snapshot, now):
         mode = str(snapshot.get('values', {}).get('mode', '')).strip().lower()
         if not mode or mode in ('unknown', 'unavailable'):
             return None, None
-        return mode not in ('stopped', 'shut off', 'summer stop'), stamp
+        stopped = ('stopped', 'shut off', 'summer stop')
+        active = ('waiting', 'waiting_', 'starting 1', 'starting 1_', 'starting 2',
+                  'running', 'paused', 'making hotwater', 'running on battery')
+        if snapshot.get('errors', {}).get('mode') or mode not in stopped + active:
+            return None, None
+        return mode in active, stamp
     except (ValueError, TypeError):
         return None, None
 
@@ -103,7 +108,7 @@ class BurnerCommandGuard:
         reason = self.error
         if pending:
             reason = ('Waiting for fresh controller confirmation of ' + pending['action'].upper()
-                      if not eligible else 'Command outcome is not confirmed; review the current burner state before retrying')
+                      if not eligible else 'Previous ' + pending['action'].upper() + ' command is not confirmed; fresh controller mode: ' + str(snapshot.get('values', {}).get('mode', 'unknown')) + '. No new command was sent. Open Advanced Timer and use Review command status after checking the burner. Review may resume automatic control. Do not retry automatically.')
         return {'pending': pending, 'blocked': bool(pending or self.error), 'reason': reason,
                 'running': running, 'can_review': running is not None and eligible,
                 'storage_error': self.error}
@@ -142,6 +147,7 @@ class BurnerCommandGuard:
             if not previous and status['running'] is (action == 'start'):
                 return 'OK'
             pending = {'id': uuid.uuid4().hex, 'action': action, 'stage': 'prepared',
+                       'before_mode': snapshot.get('values', {}).get('mode'),
                        'created_at': now.isoformat(),
                        'observe_after': (now + timedelta(seconds=self.SETTLE_SECONDS)).isoformat()}
             try: self._save(pending)

@@ -589,3 +589,9 @@ It is not affiliated with, endorsed by, sponsored by, or maintained by
 NBE, PellMon, Scotte, Woody or Anders Nylund.
 
 Use of Woody Monitor is at your own risk.
+
+## Installation and recovery
+
+See [installation and recovery](docs/recovery.md) for a clean-device installation, upgrades, and private export/import. Hardware and serial connection limits are documented in [hardware installation](docs/hardware-installation.md).
+
+The repository contains application code and generic defaults. Local `.env`, SQLite history, learned values, and user settings remain private and must be restored from a separately exported backup.

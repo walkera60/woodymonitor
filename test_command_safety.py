@@ -57,6 +57,33 @@ class GuardTests(unittest.TestCase):
         self.guard.execute('start', self.sender('OK'), snapshot(later), later)
         self.assertEqual(len(self.calls), 2)
 
+    def test_ok_without_start_remains_durable_until_manual_review(self):
+        self.guard.execute('start', self.sender('OK'), snapshot(self.now), self.now)
+        later = self.now + timedelta(seconds=30)
+        guard = BurnerCommandGuard(self.path)
+        self.assertTrue(guard.status(snapshot(later), later, reconcile=True)['blocked'])
+        self.assertIsInstance(guard.execute('start', self.sender('OK'), snapshot(later), later), CommandNotSent)
+        guard.review(snapshot(later), later)
+        self.assertIsNone(BurnerCommandGuard(self.path).pending)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_delayed_start_confirms_without_resending(self):
+        self.guard.execute('start', self.sender('OK'), snapshot(self.now), self.now)
+        later = self.now + timedelta(seconds=30)
+        self.assertTrue(self.guard.status(snapshot(later), later, reconcile=True)['blocked'])
+        later += timedelta(seconds=30)
+        self.assertFalse(self.guard.status(snapshot(later, True), later, reconcile=True)['blocked'])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_error_unknown_and_stale_modes_cannot_release_guard(self):
+        self.guard.execute('start', self.sender('OK'), snapshot(self.now), self.now)
+        later = self.now + timedelta(seconds=30)
+        for mode in ('Error - Ignition fail', 'Burner connector plug removed', '99', 'unknown'):
+            value = snapshot(later); value['values']['mode'] = mode
+            self.assertTrue(self.guard.status(value, later, reconcile=True)['blocked'])
+            with self.assertRaises(ValueError): self.guard.review(value, later)
+        with self.assertRaises(ValueError): self.guard.review(snapshot(self.now), later + timedelta(seconds=150))
+
     def test_no_send_if_intent_cannot_be_saved(self):
         with patch('command_safety.atomic_json', side_effect=OSError('disk full')):
             result = self.guard.execute('start', self.sender('OK'), snapshot(self.now), self.now)
@@ -138,6 +165,17 @@ class ProtocolTests(unittest.TestCase):
             raise Finished()
         protocol.q=types.SimpleNamespace(get=get)
         with self.assertRaises(Finished): protocol.run()
+
+    def test_forced_status_read_bypasses_recent_frame_cache(self):
+        protocol, writes = self.protocol()
+        frame = types.SimpleNamespace(readtime=time.time(), indexWriteTime=[0], get=lambda index:'5')
+        protocol.dataBase['mode'] = types.SimpleNamespace(frame=frame,index=0,decimals=0)
+        messages=[]
+        def put(message,timeout):
+            messages.append(message[0]); message[2].put(True)
+        protocol.q=types.SimpleNamespace(put=put)
+        self.assertEqual(protocol.getItem('mode',force=True),'Running')
+        self.assertEqual(messages,['FORCE_GET']); self.assertEqual(writes,[])
 
     def test_worker_skips_cancelled_write(self):
         protocol,writes=self.protocol(); ticket=WriteTicket(); ticket.expired_result()

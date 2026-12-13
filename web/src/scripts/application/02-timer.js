@@ -482,17 +482,22 @@ function updateBurnerNextSchedule() {
     const decision = settings?.decision || {};
     output.style.display = settings?.enabled || settings?.configuration_error ? "block" : "none";
     output.title = "";
+    const weather = burnerWeatherPresentation();
+    const internalNotice = /^Awaiting current engine evaluation$/i.test(decision.blocked_reason || "");
+    const enginePending = decision.evaluation_pending || internalNotice;
     const notice = document.getElementById("burnerControlNotice");
     if (notice) {
         notice.textContent = settings?.configuration_error
             ? "Automatic control blocked: invalid configuration"
-            : settings?.enabled && decision.blocked_reason
+            : settings?.enabled && decision.blocked_reason && !internalNotice
                 ? decision.blocked_reason + (decision.wait_seconds ? ` · ${decision.wait_seconds}s` : "")
                 : "";
         notice.hidden = !notice.textContent;
         notice.title = notice.textContent;
     }
-    if (!settings?.enabled) {
+    if (weather.fullDay) {
+        output.textContent = "Non-stop";
+    } else if (!settings?.enabled || enginePending) {
         output.textContent = "";
     } else if (decision.next_transition) {
         const next = decision.next_transition;
@@ -503,8 +508,12 @@ function updateBurnerNextSchedule() {
     } else if (decision.source?.startsWith("auto-live")) {
         output.textContent = "Heat Call Auto · demand controlled";
     } else {
-        output.textContent = decision.reason || "Awaiting control decision";
+        const reason = decision.reason || "";
+        // The weather badge owns curve names; the timer badge owns the plan.
+        output.textContent = /^(Weather Compensation curve\s+\d+|Advanced Timer schedule|Summer Stop|Awaiting .*evaluation|Awaiting control decision)$/i.test(reason)
+            ? "" : reason;
     }
+    output.hidden = !output.textContent;
 }
 
 

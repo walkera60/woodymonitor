@@ -1966,3 +1966,34 @@
         padding: 6px 4px !important;
     }
 }
+
+/* One compact indicator shares the existing Cleaning footer in both designs. */
+.burner-modern-card .burner-cleaning-bottom { right: 16px; gap: 8px; min-width: 0; }
+.burner-cleaning-bottom > .burner-cleaning-button { flex-shrink: 0; }
+.burner-cleaning-bottom > #burnerCleaningStatus { flex-shrink: 0; line-height: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cleaning-indicator[hidden] { display: none; }
+.cleaning-indicator {
+    position: static; flex: 0 1 200px; min-width: 120px;
+    box-sizing: border-box; height: 29px; width: 200px; max-width: 200px;
+    margin: 0 0 0 auto; padding: 1px 6px; border: 1px solid #334155; border-radius: 5px;
+    background: #101e2deb; color: #cbd5e1; cursor: pointer; text-align: left;
+}
+.cleaning-row { display: grid; grid-template-columns: 34px minmax(16px,1fr) 82px; gap: 4px; align-items: center; font-size: 10px; line-height: 12px; }
+.cleaning-value { text-align: right; }
+.cleaning-bar { height: 3px; border-radius: 2px; background: #334155; overflow: hidden; }
+.cleaning-bar::after { content: ""; display: block; height: 100%; width: var(--cleaning-fill,0%); background: #4ade80; }
+.cleaning-row[data-status="normal"] .cleaning-bar { background: #4ade8040; }
+.cleaning-row[data-status="approaching"] .cleaning-bar::after { background: #fbbf24; }
+.cleaning-row[data-status="recommended"] .cleaning-bar::after { background: #f87171; }
+.cleaning-row[data-status="check"] { color: #f87171; }
+.cleaning-indicator:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.cleaning-details { box-sizing: border-box; width: min(510px,calc(100vw - 24px)); max-height: 85vh; padding: 16px; border: 1px solid #475569; border-radius: 10px; background: #102031; color: #e2e8f0; font-size: 12px; }
+.cleaning-details::backdrop { background: #0009; }
+.cleaning-details-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cleaning-details h2 { margin: 0; font-size: 17px; }
+.cleaning-details h3 { font-size: 13px; margin: 12px 0 6px; }
+.cleaning-details p { line-height: 1.4; margin: 6px 0; overflow-wrap: anywhere; }
+.cleaning-details section { border-bottom: 1px solid #334155; padding-bottom: 8px; }
+.cleaning-details-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.cleaning-details button { padding: 6px 8px; border: 1px solid #475569; border-radius: 5px; background: #1e344a; color: #e2e8f0; cursor: pointer; }
+.cleaning-safety-warning { color: #f87171; font-weight: 700; }

@@ -45,3 +45,6 @@ Thumbs.db
 # Development/browser test artifacts
 .venv-tests/
 test-results/
+
+# Runtime-generated frontend cache
+web/frontend-assets/

@@ -22,10 +22,12 @@ echo "Installing required system packages..."
 sudo apt-get update
 sudo apt-get install -y     python3     python3-venv     python3-pip
 
-# Give Woody Monitor access to USB/serial devices
-if getent group dialout >/dev/null 2>&1; then
-    sudo usermod -aG dialout "$APP_USER"
-fi
+# Give Woody Monitor access to common USB/serial device groups.
+for SERIAL_GROUP in dialout plugdev; do
+    if getent group "$SERIAL_GROUP" >/dev/null 2>&1; then
+        sudo usermod -aG "$SERIAL_GROUP" "$APP_USER"
+    fi
+done
 
 # ------------------------------------------------------------
 # Runtime directories
@@ -90,6 +92,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=$APP_USER
+SupplementaryGroups=dialout plugdev
 WorkingDirectory=$APP_DIR
 EnvironmentFile=$APP_DIR/.env
 ExecStart=$APP_DIR/.venv/bin/python $APP_DIR/woody_monitor.py
@@ -101,8 +104,33 @@ WatchdogSec=30
 WantedBy=multi-user.target
 SERVICE
 
+# Daily private backup of local settings and database.
+sudo tee /etc/systemd/system/woody-monitor-backup.service >/dev/null <<BACKUP_SERVICE
+[Unit]
+Description=Woody Monitor local state backup
+
+[Service]
+Type=oneshot
+User=$APP_USER
+WorkingDirectory=$APP_DIR
+ExecStart=$APP_DIR/.venv/bin/python $APP_DIR/tools/backup_rotation.py --daily
+BACKUP_SERVICE
+
+sudo tee /etc/systemd/system/woody-monitor-backup.timer >/dev/null <<BACKUP_TIMER
+[Unit]
+Description=Daily Woody Monitor local state backup
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+BACKUP_TIMER
+
 sudo systemctl daemon-reload
-sudo systemctl enable woody-monitor
+sudo systemctl enable woody-monitor woody-monitor-backup.timer
 
 echo
 echo "========================================"

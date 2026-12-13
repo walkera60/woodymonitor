@@ -8,6 +8,62 @@ import re
 import sqlite3
 import tempfile
 
+
+def disk_status(root):
+    """Cheap filesystem counters, using the same percentage as df."""
+    disk = os.statvfs(root)
+    used = disk.f_blocks - disk.f_bfree
+    usable = used + disk.f_bavail
+    percent = used / usable * 100 if usable else 0
+    return dict(total_bytes=disk.f_blocks * disk.f_frsize,
+                used_bytes=used * disk.f_frsize, free_bytes=disk.f_bavail * disk.f_frsize,
+                used_percent=round(percent, 2),
+                level='critical' if percent >= 90 else 'warning' if percent >= 80 else 'cleanup' if percent >= 70 else 'normal')
+
+
+def read_maintenance(root):
+    path = Path(root) / 'data/maintenance_status.json'
+    if path.is_symlink():
+        raise ValueError('Invalid maintenance status path')
+    try:
+        value = json.loads(path.read_text())
+        if not isinstance(value, dict) or value.get('format') != 1:
+            raise ValueError('Invalid maintenance status')
+        return value
+    except FileNotFoundError:
+        return dict(format=1, cleanup_status='not_run')
+
+
+def write_maintenance(root, value):
+    directory = Path(root) / 'data'
+    if directory.is_symlink():
+        raise ValueError('Invalid data directory')
+    directory.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory, delete=False) as stream:
+        json.dump(dict(value, format=1), stream, indent=2)
+        stream.write('\n')
+        pending = Path(stream.name)
+    try:
+        os.chmod(pending, 0o600)
+        os.replace(pending, directory / 'maintenance_status.json')
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def get_maintenance_status(root, now=None):
+    """No directory scans and no writes from an API request."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        state = read_maintenance(root)
+        checked = _timestamp(state.get('checked_at'))
+        return dict(disk=disk_status(root),
+                    monitor_stale=checked is None or now - checked > timedelta(minutes=35),
+                    **{k: state.get(k) for k in ['checked_at', 'cleanup_status', 'last_cleanup_at',
+                        'last_cleanup_reason', 'last_freed_bytes', 'last_deleted_files', 'last_error',
+                        'last_attempt_at', 'last_attempt_result', 'policy_enabled', 'application_size_bytes']})
+    except (OSError, ValueError):
+        return dict(cleanup_status='unavailable', monitor_stale=True)
+
 OWNER = 'woody-monitor-managed-backup-v1'
 ARCHIVE_NAME = re.compile(r'woody-(daily|prechange)-\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$')
 

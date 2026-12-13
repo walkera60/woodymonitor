@@ -18,14 +18,16 @@ sys.path.insert(0, str(BASE_DIR))
 APP_VERSION = "1.2"
 
 from fastapi import FastAPI, Query, HTTPException, Request, UploadFile, File
-from fastapi.responses import FileResponse
-from maintenance_status import get_backup_status
+from fastapi.responses import FileResponse, JSONResponse
+from maintenance_status import get_backup_status, get_maintenance_status, disk_status
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 import uvicorn
 
 from Scotteprotocol.protocol import Protocol
 from database import Database
+from silo_forecast import (SnapshotCache, as_utc, average_per_day, build_forecast_snapshot, detect_verified_refill, downsample_history, normalize_history, stabilize_history, suppress_undocumented_increases, verified_refill_level)
+from cleaning_indicator import CleaningAnalyzer, normalize_settings, record_cleaning, chute_safety, cleaning_snapshot
 import json
 import hashlib
 import csv
@@ -1699,7 +1701,8 @@ silo_settings = {
     "low_pellet_alarm_enabled": False,
     "low_pellet_alarm_kg": DEFAULT_LOW_PELLET_ALARM_KG,
     "last_refill_at": None,
-    "last_refill_level_kg": None
+    "last_refill_level_kg": None,
+    "last_refill_source": None
 }
 
 low_pellet_alarm_lock = threading.Lock()
@@ -1787,6 +1790,13 @@ def load_silo_settings():
                 ):
                     pass
 
+            source = data.get("last_refill_source")
+            silo_settings["last_refill_source"] = (
+                source
+                if source in {"operator_confirmed", "controller_history_confirmed"}
+                else None
+            )
+
         logger.info(
             "Loaded silo settings: capacity=%.1f kg, "
             "low pellet alarm=%s at %.1f kg",
@@ -1830,251 +1840,266 @@ def save_silo_settings():
 def get_silo_settings():
 
     with silo_settings_lock:
-        return dict(silo_settings)
+        result = dict(silo_settings)
 
+    documented = (
+        result.get("last_refill_source") in {"operator_confirmed", "controller_history_confirmed"}
+        and bool(result.get("last_refill_at"))
+        and result.get("last_refill_level_kg") is not None
+    )
+    result["refill_documented"] = documented
+    if not documented:
+        # Preserve legacy inferred values on disk for audit/rollback, but do not
+        # present them as a real refill.
+        result["last_refill_at"] = None
+        result["last_refill_level_kg"] = None
 
-SILO_REFILL_MINIMUM_KG = 20.0
-SILO_REFILL_HISTORY_HOURS = 2160
+    return result
 
 
 def update_silo_refill_from_history():
-    """
-    Determine the latest significant pellet refill from the
-    authoritative SQLite magazine_content history.
+    """Compatibility shim: reading settings must never infer or persist refills."""
+    return get_silo_settings()
 
-    A refill requires an increase of at least 20 kg between
-    consecutive stored samples.
 
-    The detected timestamp is persisted in silo_settings.json.
-    Once stored, it can only move forward to a newer refill.
-    """
+silo_forecast_cache = SnapshotCache(ttl_seconds=10.0)
 
-    try:
 
-        end_dt = datetime.now(
-            timezone.utc
-        )
+def _silo_manual_content_edit_times(start_dt, end_dt):
+    start_text = start_dt.astimezone(timezone.utc).isoformat()
+    end_text = end_dt.astimezone(timezone.utc).isoformat()
+    with db.lock:
+        conn = db._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT timestamp FROM activity_log
+                WHERE type = 'SETTING'
+                  AND event = 'magazine_content'
+                  AND timestamp >= ?
+                  AND timestamp <= ?
+                ORDER BY timestamp
+                """,
+                (start_text, end_text),
+            ).fetchall()
+        finally:
+            conn.close()
+    return [row["timestamp"] for row in rows]
 
-        start_dt = end_dt - timedelta(
-            hours=SILO_REFILL_HISTORY_HOURS
-        )
 
-        rows = db.get_history(
-            ["magazine_content"],
-            start_dt.isoformat(),
-            end_dt.isoformat(),
-            bucket_seconds=None
-        )
+def _silo_consumption_for_period(start_dt, end_dt):
+    if start_dt >= end_dt:
+        return None
+    result = pellet_consumption(
+        hours=168,
+        start=start_dt.astimezone(timezone.utc).isoformat(),
+        end=end_dt.astimezone(timezone.utc).isoformat(),
+    )
+    total = float(result.get("total_kg", 0) or 0)
+    daily = average_per_day(total, start_dt, end_dt)
+    if daily is None:
+        return None
+    return {
+        "total_kg": total,
+        "daily_kg": daily,
+        "start": start_dt,
+        "source": "feeder_runtime_since_documented_refill",
+    }
 
-        history = []
 
-        for row in rows:
+def _reconcile_silo_refill_from_history(generated_at):
+    """Commit a refill request only after controller history confirms it."""
+    settings = get_silo_settings()
+    with silo_settings_lock:
+        previous_refill_at = silo_settings.get("last_refill_at")
 
-            try:
+    start_dt = as_utc(previous_refill_at) if previous_refill_at else generated_at - timedelta(days=90)
+    start_text = start_dt.astimezone(timezone.utc).isoformat()
+    end_text = generated_at.astimezone(timezone.utc).isoformat()
 
-                timestamp = row.get(
-                    "timestamp"
-                )
+    with db.lock:
+        conn = db._connect()
+        try:
+            events = conn.execute(
+                """SELECT timestamp, payload FROM activity_log
+                   WHERE type = 'SILO' AND event = 'Refill requested'
+                     AND timestamp >= ? AND timestamp <= ?
+                   ORDER BY timestamp""",
+                (start_text, end_text),
+            ).fetchall()
+            readings = conn.execute(
+                """SELECT timestamp, value FROM measurements
+                   WHERE parameter = 'magazine_content'
+                     AND timestamp >= ? AND timestamp <= ?
+                   ORDER BY timestamp""",
+                (start_text, end_text),
+            ).fetchall()
+        finally:
+            conn.close()
 
-                value = row.get(
-                    "value"
-                )
-
-                if timestamp is None or value is None:
-                    continue
-
-                kg = float(value)
-
-                if not (
-                    kg >= 0 and
-                    kg < 10000
-                ):
-                    continue
-
-                dt = datetime.fromisoformat(
-                    str(timestamp).replace(
-                        "Z",
-                        "+00:00"
-                    )
-                )
-
-                if dt.tzinfo is None:
-                    dt = dt.replace(
-                        tzinfo=timezone.utc
-                    )
-
-                history.append(
-                    (
-                        dt,
-                        kg
-                    )
-                )
-
-            except (
-                TypeError,
-                ValueError,
-                AttributeError
-            ):
+    attempts = []
+    for event in events:
+        try:
+            payload = json.loads(event["payload"] or "{}")
+            if payload.get("intent") != "refill":
                 continue
+            attempts.append({
+                "timestamp": payload.get("request_timestamp") or event["timestamp"],
+                "old_kg": payload.get("old_kg"),
+                "requested_kg": payload.get("requested_kg"),
+                "intent": "refill",
+            })
+        except (TypeError, ValueError, AttributeError):
+            continue
 
-        history.sort(
-            key=lambda item: item[0]
-        )
+    candidate = detect_verified_refill(
+        [dict(row) for row in readings],
+        attempts,
+        last_refill_at=previous_refill_at,
+    )
+    if candidate is None:
+        return settings
 
-        detected = None
+    with silo_settings_lock:
+        # A concurrent request may already have committed this or a newer fill.
+        current_refill = silo_settings.get("last_refill_at")
+        if current_refill:
+            try:
+                if as_utc(current_refill) >= as_utc(candidate["timestamp"]):
+                    return dict(silo_settings)
+            except (TypeError, ValueError):
+                pass
 
-        for index in range(
-            1,
-            len(history)
-        ):
-
-            previous_dt, previous_kg = (
-                history[index - 1]
-            )
-
-            current_dt, current_kg = (
-                history[index]
-            )
-
-            increase = (
-                current_kg -
-                previous_kg
-            )
-
-            if (
-                increase >=
-                SILO_REFILL_MINIMUM_KG
-            ):
-                detected = (
-                    current_dt,
-                    current_kg
-                )
-
-        # If no significant refill exists in the available
-        # history and no refill has ever been persisted, use the
-        # oldest available magazine measurement as the initial
-        # silo-period anchor.
-        #
-        # This is deliberately only an initialization fallback.
-        # Once last_refill_at exists, ordinary consumption can
-        # never move the stored refill date.
-        if detected is None:
-
-            with silo_settings_lock:
-                existing_refill = (
-                    silo_settings.get(
-                        "last_refill_at"
-                    )
-                )
-
-            if existing_refill:
-                return get_silo_settings()
-
-            if not history:
-                return get_silo_settings()
-
-            detected = history[0]
-
-            logger.info(
-                "Initializing silo refill anchor from "
-                "oldest available history: %.1f kg at %s",
-                detected[1],
-                detected[0].isoformat()
-            )
-
-        detected_dt, detected_kg = detected
-        detected_iso = (
-            detected_dt.astimezone(
-                timezone.utc
-            ).isoformat()
-        )
-
-        should_save = False
-
-        with silo_settings_lock:
-
-            existing_raw = (
-                silo_settings.get(
-                    "last_refill_at"
-                )
-            )
-
-            existing_dt = None
-
-            if existing_raw:
-                try:
-                    existing_dt = (
-                        datetime.fromisoformat(
-                            str(
-                                existing_raw
-                            ).replace(
-                                "Z",
-                                "+00:00"
-                            )
-                        )
-                    )
-
-                    if existing_dt.tzinfo is None:
-                        existing_dt = (
-                            existing_dt.replace(
-                                tzinfo=timezone.utc
-                            )
-                        )
-
-                except (
-                    TypeError,
-                    ValueError
-                ):
-                    existing_dt = None
-
-            if (
-                existing_dt is None or
-                detected_dt >
-                existing_dt
-            ):
-
-                silo_settings[
-                    "last_refill_at"
-                ] = detected_iso
-
-                silo_settings[
-                    "last_refill_level_kg"
-                ] = detected_kg
-
-                should_save = True
-
-                save_silo_settings()
-
-        if should_save:
-
-            logger.info(
-                "Silo refill detected: %.1f kg at %s",
-                detected_kg,
-                detected_iso
-            )
-
+        previous = copy.deepcopy(silo_settings)
+        silo_settings["last_refill_at"] = candidate["timestamp"]
+        silo_settings["last_refill_level_kg"] = candidate["level_kg"]
+        silo_settings["last_refill_source"] = "controller_history_confirmed"
+        try:
+            save_silo_settings()
             db.add_activity(
                 "SILO",
-                "Pellet refill detected",
-                (
-                    f"{detected_kg:.1f} kg "
-                    f"at {detected_iso}"
-                ),
-                response="OK"
+                "Pellet refill confirmed from controller history",
+                f"Observed {candidate['level_kg']:.1f} kg at {candidate['timestamp']}; "
+                f"increase {candidate['increase_kg']:.1f} kg from requested refill level.",
+                payload=json.dumps(candidate, sort_keys=True),
+                response="VERIFIED",
             )
+        except Exception:
+            silo_settings.clear()
+            silo_settings.update(previous)
+            try:
+                save_silo_settings()
+            except Exception:
+                logger.exception("Could not restore silo settings after refill reconciliation failure")
+            logger.exception("Could not persist controller-confirmed silo refill")
+            return dict(silo_settings)
 
-        return get_silo_settings()
+        return dict(silo_settings)
 
-    except Exception:
 
-        logger.exception(
-            "Could not determine silo refill "
-            "from history"
+def _build_silo_forecast_snapshot():
+    generated_at = utc_now()
+
+    with state_lock:
+        live = copy.deepcopy(live_data)
+
+    values = live.get("values") or {}
+    current_kg = values.get("magazine_content")
+    current_timestamp = live.get("timestamp")
+    current_fresh = False
+    try:
+        live_dt = as_utc(current_timestamp)
+        age_seconds = (generated_at - live_dt).total_seconds()
+        current_fresh = (
+            bool(live.get("connected"))
+            and -30 <= age_seconds <= 120
         )
+    except (TypeError, ValueError):
+        current_fresh = False
 
-        return get_silo_settings()
+    _reconcile_silo_refill_from_history(generated_at)
+    settings = get_silo_settings()
+    documented_refill = bool(settings.get("refill_documented"))
+    refill_dt = None
+    if documented_refill:
+        try:
+            refill_dt = as_utc(settings.get("last_refill_at"))
+            if refill_dt > generated_at:
+                documented_refill = False
+                refill_dt = None
+        except (TypeError, ValueError):
+            documented_refill = False
+            refill_dt = None
 
+    history_start = generated_at - timedelta(days=90)
+    if refill_dt and refill_dt > history_start:
+        history_start = refill_dt
 
+    # The forecast only needs a consistent display history. Keep the query
+    # bounded to reduce SQLite read pressure on the Pi and to exclude old
+    # calibration-era chart spikes from the current trend.
+    chart_start = max(history_start, generated_at - timedelta(days=35))
+    if documented_refill:
+        raw_history = db.get_history(
+            ["magazine_content"],
+            chart_start.isoformat(),
+            generated_at.isoformat(),
+            bucket_seconds=3600,
+        )
+        edit_times = _silo_manual_content_edit_times(chart_start, generated_at)
+        history = normalize_history(
+            raw_history,
+            edit_times,
+            edit_window_seconds=120,
+            edit_bucket_seconds=3600,
+        )
+        history = stabilize_history(history, threshold_kg=25.0, confirmations=2)
+        history = suppress_undocumented_increases(
+            history,
+            refill_at=settings.get("last_refill_at"),
+            refill_level_kg=settings.get("last_refill_level_kg"),
+            threshold_kg=25.0,
+        )
+        history = downsample_history(history, max_points=120)
+    else:
+        # Without a documented fill there is no trustworthy start for an
+        # actual-content cycle. The chart starts at the current live snapshot.
+        history = []
+
+    consumption = None
+    if documented_refill and refill_dt and refill_dt < generated_at:
+        consumption = _silo_consumption_for_period(refill_dt, generated_at)
+
+    if consumption is None:
+        seven_day_start = generated_at - timedelta(days=7)
+        weekly = _silo_consumption_for_period(seven_day_start, generated_at)
+        if weekly is not None:
+            weekly["source"] = "seven_day_feeder_runtime"
+            consumption = weekly
+
+    if consumption is None:
+        consumption = {
+            "total_kg": None,
+            "daily_kg": None,
+            "start": generated_at - timedelta(days=7),
+            "source": "unavailable",
+        }
+
+    return build_forecast_snapshot(
+        generated_at=generated_at,
+        timezone_name=get_timezone_name(),
+        current_kg=current_kg,
+        current_timestamp=current_timestamp,
+        current_fresh=current_fresh,
+        history=history,
+        daily_consumption=consumption["daily_kg"],
+        consumption_total_kg=consumption["total_kg"],
+        consumption_period_start=consumption["start"],
+        consumption_source=consumption["source"],
+        last_refill_at=settings.get("last_refill_at"),
+        last_refill_level_kg=settings.get("last_refill_level_kg"),
+        refill_documented=documented_refill,
+    )
 
 
 def get_low_pellet_alarm_state():
@@ -2206,10 +2231,11 @@ DEFAULT_CLEANING_INTERVAL_DAYS = 30
 
 cleaning_settings_lock = threading.Lock()
 
-cleaning_settings = {
+cleaning_settings = normalize_settings({
     "last_cleaning": None,
     "interval_days": DEFAULT_CLEANING_INTERVAL_DAYS
-}
+})
+cleaning_analyzer = CleaningAnalyzer(BASE_DIR / "data" / "woody.db")
 
 
 def load_cleaning_settings():
@@ -2245,6 +2271,13 @@ def load_cleaning_settings():
             isinstance(last_cleaning, str)
         ):
             cleaning_settings["last_cleaning"] = last_cleaning
+
+        # Extend the existing file; retain legacy reminders and unclassified history.
+        cleaning_settings = normalize_settings({
+            **cleaning_settings,
+            "components": data.get("components", {}),
+            "history": data.get("history", []),
+        })
 
         logger.info(
             "Loaded cleaning settings: %s / %d days",
@@ -2283,7 +2316,7 @@ def save_cleaning_settings():
 def get_cleaning_settings():
 
     with cleaning_settings_lock:
-        return dict(cleaning_settings)
+        return copy.deepcopy(cleaning_settings)
 
 
 
@@ -2990,34 +3023,31 @@ def _directory_size(path, exclude=None):
     total = 0
 
     try:
-        root_path = Path(path).resolve()
-        excluded = Path(exclude).resolve() if exclude else None
+        root_path = os.path.abspath(os.fspath(path))
+        excluded = os.path.abspath(os.fspath(exclude)) if exclude else None
+
+        def is_excluded(candidate):
+            if excluded is None:
+                return False
+            try:
+                return os.path.commonpath((candidate, excluded)) == excluded
+            except ValueError:
+                return False
 
         for root, dirs, files in os.walk(root_path):
-            root_obj = Path(root)
-
-            if excluded is not None:
-                dirs[:] = [
-                    name
-                    for name in dirs
-                    if not (
-                        root_obj / name
-                    ).resolve().is_relative_to(excluded)
-                ]
+            dirs[:] = [
+                name
+                for name in dirs
+                if not is_excluded(os.path.abspath(os.path.join(root, name)))
+            ]
 
             for filename in files:
-                file_path = root_obj / filename
-
-                if excluded is not None:
-                    try:
-                        file_path.resolve().relative_to(excluded)
-                        continue
-                    except ValueError:
-                        pass
-
+                file_path = os.path.join(root, filename)
+                if is_excluded(file_path):
+                    continue
                 try:
-                    if not file_path.is_symlink():
-                        total += file_path.stat().st_size
+                    if not os.path.islink(file_path):
+                        total += os.path.getsize(file_path)
                 except (OSError, FileNotFoundError):
                     pass
 
@@ -3085,23 +3115,15 @@ def get_system_info():
     except Exception:
         database_size = 0
 
-    application_size = _directory_size(
-        BASE_DIR,
-        exclude=BASE_DIR / "data"
-    )
+    maintenance = get_maintenance_status(BASE_DIR)
+    application_size = maintenance.get("application_size_bytes") or 0
 
     try:
-        disk = os.statvfs(BASE_DIR)
-
-        disk_total = disk.f_blocks * disk.f_frsize
-        disk_free = disk.f_bavail * disk.f_frsize
-        disk_used = disk_total - disk_free
-
-        disk_percent = (
-            (disk_used / disk_total) * 100
-            if disk_total
-            else 0
-        )
+        storage = disk_status(BASE_DIR)
+        disk_total = storage["total_bytes"]
+        disk_free = storage["free_bytes"]
+        disk_used = storage["used_bytes"]
+        disk_percent = storage["used_percent"]
 
     except Exception:
         disk_total = 0
@@ -3175,7 +3197,10 @@ def get_system_info():
         "sd_used_percent": round(disk_percent, 1),
         "storage_warning": storage_warning,
         "storage_warning_threshold": SD_STORAGE_WARNING_PERCENT,
-        "backup": get_backup_status(BASE_DIR)
+        "backup": get_backup_status(BASE_DIR),
+        "maintenance": maintenance,
+        "storage_critical": disk_percent >= 90,
+        "storage_level": "critical" if disk_percent >= 90 else "warning" if disk_percent >= 80 else "cleanup" if disk_percent >= 70 else "normal"
     }
 
 
@@ -5219,9 +5244,13 @@ from woody_ai import router as woody_ai_router
 app.include_router(woody_ai_router)
 
 
+from frontend_cache import install_frontend
+frontend = install_frontend(app, BASE_DIR / "web")
+
+
 @app.get("/")
-def root():
-    return FileResponse(str(BASE_DIR / "web" / "index.html"))
+def root(request: Request):
+    return frontend.page(request)
 
 
 @app.get("/pellet-system.png")
@@ -8056,7 +8085,105 @@ def set_feeder_settings(
 @app.get("/api/v1/settings/silo")
 def get_silo_settings_api():
 
-    return update_silo_refill_from_history()
+    return JSONResponse(
+        content=get_silo_settings(),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/v1/silo/forecast")
+def get_silo_forecast_api():
+
+    try:
+        snapshot = silo_forecast_cache.get(
+            _build_silo_forecast_snapshot
+        )
+    except Exception:
+        logger.exception("Silo forecast snapshot failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Silo forecast temporarily unavailable",
+        )
+
+    return JSONResponse(
+        content=snapshot,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _save_documented_silo_refill_level(level_kg, recorded_at=None):
+    """Persist a verified refill level, preserving settings if logging fails."""
+    level = float(level_kg)
+    if not math.isfinite(level) or not 0 <= level < 10000:
+        raise HTTPException(status_code=400, detail="Invalid refill level")
+    recorded_at = recorded_at or utc_now()
+    with silo_settings_lock:
+        previous = copy.deepcopy(silo_settings)
+        silo_settings["last_refill_at"] = recorded_at.isoformat()
+        silo_settings["last_refill_level_kg"] = level
+        silo_settings["last_refill_source"] = "operator_confirmed"
+        try:
+            save_silo_settings()
+            db.add_activity(
+                "SILO",
+                "Documented pellet refill",
+                f"Operator confirmed refill; content set to {level:.1f} kg",
+                payload=recorded_at.isoformat(),
+                response="OK",
+            )
+        except Exception as exc:
+            silo_settings.clear()
+            silo_settings.update(previous)
+            try:
+                save_silo_settings()
+            except Exception:
+                logger.exception("Could not restore silo settings after refill log failure")
+            logger.exception("Could not document silo refill")
+            raise HTTPException(status_code=503, detail="Could not save the documented refill") from exc
+    silo_forecast_cache.invalidate()
+    return get_silo_settings()
+
+
+@app.post("/api/v1/settings/silo/refill")
+def record_documented_silo_refill(
+    confirmed: bool = Query(False),
+):
+    if not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit operator confirmation is required",
+        )
+
+    recorded_at = utc_now()
+    with state_lock:
+        live = copy.deepcopy(live_data)
+
+    values = live.get("values") or {}
+    try:
+        current_kg = float(values.get("magazine_content"))
+        live_dt = as_utc(live.get("timestamp"))
+        age_seconds = (recorded_at - live_dt).total_seconds()
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=503,
+            detail="Current silo content is unavailable",
+        )
+
+    if (
+        not live.get("connected")
+        or not 0 <= current_kg < 10000
+        or not -30 <= age_seconds <= 120
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="A fresh connected silo reading is required",
+        )
+
+    saved = _save_documented_silo_refill_level(current_kg, recorded_at)
+    return JSONResponse(
+        content=saved,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/v1/settings/silo")
@@ -8119,7 +8246,7 @@ def set_silo_settings(
 @app.get("/api/v1/settings/cleaning")
 def get_cleaning_settings_api():
 
-    return get_cleaning_settings()
+    return cleaning_snapshot(get_cleaning_settings(), datetime.now(timezone.utc))
 
 
 @app.post("/api/v1/settings/cleaning")
@@ -8142,22 +8269,66 @@ def set_cleaning_interval(
 
 
 @app.post("/api/v1/cleaning")
-def register_cleaning():
-
+def register_cleaning(target: str = Query("grate", pattern="^(boiler|grate|both)$")):
+    global cleaning_settings
     with cleaning_settings_lock:
+        previous = cleaning_settings
+        try:
+            cleaning_settings = record_cleaning(previous, target, datetime.now(timezone.utc))
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error))
+        try:
+            save_cleaning_settings()
+        except Exception:
+            cleaning_settings = previous
+            raise
+        result = copy.deepcopy(cleaning_settings)
+    logger.info("Cleaning registered: %s", target)
+    return result
 
-        cleaning_settings["last_cleaning"] = (
-            datetime.now(timezone.utc).isoformat()
-        )
 
-        save_cleaning_settings()
-
-    logger.info(
-        "Burner cleaning registered: %s",
-        cleaning_settings["last_cleaning"]
-    )
-
-    return get_cleaning_settings()
+@app.get("/api/v1/cleaning/analysis")
+def get_cleaning_analysis_api():
+    snapshot = get_cleaning_settings()
+    try:
+        analysis = cleaning_analyzer.evaluate(snapshot, datetime.now(timezone.utc))
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        logger.exception("Cleaning history analysis unavailable")
+        raise HTTPException(status_code=503, detail="Cleaning analysis temporarily unavailable")
+    references = analysis.pop("references", {})
+    # Never attach an older calculation to a newly registered cleaning cycle.
+    with cleaning_settings_lock:
+        if any(cleaning_settings["components"][name].get("last_cleaning") !=
+               snapshot["components"][name].get("last_cleaning") for name in ("boiler", "grate")):
+            raise HTTPException(status_code=409, detail="Cleaning changed during analysis; retry")
+        previous = copy.deepcopy(cleaning_settings)
+        changed = False
+        for name, reference in references.items():
+            component = cleaning_settings["components"][name]
+            if (component.get("last_cleaning") == snapshot["components"][name].get("last_cleaning")
+                    and component.get("reference") is None):
+                component["reference"] = reference
+                changed = True
+        if changed:
+            try:
+                save_cleaning_settings()
+            except Exception:
+                cleaning_settings.clear()
+                cleaning_settings.update(previous)
+                logger.exception("Could not persist cleaning references")
+                raise HTTPException(status_code=503, detail="Could not save cleaning reference")
+    with state_lock:
+        live = copy.deepcopy(live_data)
+    # Safety is evaluated on every request, even when the statistical result is cached.
+    reference = references.get("grate") or snapshot["components"]["grate"].get("reference")
+    analysis["chute_warning"] = chute_safety(live, reference)
+    if analysis["chute_warning"]:
+        analysis["components"]["grate"].update(
+            status="check", percent=None, forecast=None,
+            reason=analysis["chute_warning"]["message"])
+    analysis["history"] = snapshot["history"]
+    # Recompute outside the predictor cache, including during calibration.
+    return cleaning_snapshot(analysis, datetime.now(timezone.utc))
 
 
 # ============================================================
@@ -8367,7 +8538,8 @@ def get_controller_settings():
 
 def _set_controller_setting_impl(
     parameter: str,
-    value: str = Query(...)
+    value: str = Query(...),
+    refill_intent: bool = False,
 ):
 
     global burner
@@ -8401,6 +8573,12 @@ def _set_controller_setting_impl(
         old_controller_value = burner.getItem(parameter)
     except Exception:
         pass
+
+    refill_request_timestamp = (
+        utc_now().isoformat()
+        if parameter == "magazine_content" and refill_intent
+        else None
+    )
 
     if (
         dataparam is None
@@ -8457,6 +8635,40 @@ def _set_controller_setting_impl(
         readback
     )
 
+    refill_recorded = False
+    refill_pending = False
+    refill_error = None
+    if parameter == "magazine_content" and refill_intent:
+        try:
+            old_level = float(old_controller_value)
+            requested_level = float(value)
+        except (TypeError, ValueError):
+            old_level = requested_level = None
+        request_payload = {
+            "intent": "refill",
+            "request_timestamp": refill_request_timestamp,
+            "old_kg": old_level,
+            "requested_kg": requested_level,
+        }
+        db.add_activity(
+            "SILO",
+            "Refill requested",
+            "Explicit refill request; awaiting stable controller confirmation",
+            payload=json.dumps(request_payload, sort_keys=True),
+            response="PENDING",
+        )
+        confirmed_level = verified_refill_level(value, readback)
+        if confirmed_level is not None:
+            try:
+                _save_documented_silo_refill_level(confirmed_level)
+                refill_recorded = True
+            except HTTPException as exc:
+                refill_error = exc.detail
+                logger.error("Silo refill content saved but refill record failed: %s", exc.detail)
+        else:
+            refill_pending = True
+            refill_error = "Controller read-back did not yet confirm the requested content"
+
     db.add_activity(
         "SETTING",
         parameter,
@@ -8492,16 +8704,23 @@ def _set_controller_setting_impl(
         "parameter": parameter,
         "requested": value,
         "value": readback,
+        "refill_recorded": refill_recorded,
+        "refill_pending": refill_pending,
+        "refill_error": refill_error,
     }
 
 
 @app.post("/api/v1/controller/settings/{parameter}")
-def set_controller_setting(parameter: str, value: str = Query(...)):
+def set_controller_setting(
+    parameter: str,
+    value: str = Query(...),
+    refill: bool = Query(False),
+):
     import feeder_session as fs
     if parameter in ("magazine_content", "feeder_capacity"):
         with fs.LOCK:
-            return _set_controller_setting_impl(parameter, value)
-    return _set_controller_setting_impl(parameter, value)
+            return _set_controller_setting_impl(parameter, value, refill_intent=refill)
+    return _set_controller_setting_impl(parameter, value, refill_intent=refill)
 
 
 def controller_state_snapshot():
@@ -8533,8 +8752,22 @@ def get_burner_command_status():
 
 @app.post("/api/v1/controller/command-status/review")
 def review_burner_command_status():
+    # Review must use physical reads, never an aggregate dashboard timestamp.
+    if burner is None:
+        raise HTTPException(status_code=503, detail="Controller not connected; command remains blocked")
     try:
-        status = burner_command_guard.review(controller_state_snapshot())
+        values = {name: burner.getItem(name, force=True) for name in ("mode", "alarm")}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Controller status verification failed; command remains blocked: " + str(exc))
+    verified = {"connected": True, "timestamp": datetime.now(timezone.utc).isoformat(),
+                "values": values, "errors": {}}
+    previous = burner_command_guard.status(verified)
+    if not previous["can_review"]:
+        raise HTTPException(status_code=409, detail="Fresh controller mode is not safe to classify; command remains blocked")
+    db.add_activity("BURNER", "Manual command review requested",
+                    json.dumps({"pending": previous["pending"], "verified": verified}), response="VERIFIED")
+    try:
+        status = burner_command_guard.review(verified)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     with heating_runtime.lock:
@@ -8631,6 +8864,9 @@ def controller_burner_command(action: str):
         "ok": True,
         "action": action.lower(),
         "command": command,
+        "command_accepted": True,
+        "command_status": burner_command_guard.status(controller_state_snapshot()),
+        "message": "Command accepted; actual controller mode determines ignition and operation",
     }
 
 
@@ -8873,6 +9109,7 @@ def compute_heating_decision(now):
     if timer_configuration_error:
         decision.update(final_on=None, blocked_reason="Invalid timer configuration", configuration_error=timer_configuration_error)
     decision = heating_runtime.evaluate(decision, timer, now, time.monotonic())
+    decision["requested_before_command_guard"] = decision["final_on"]
     command_status = burner_command_guard.status(controller_state_snapshot(), now, reconcile=True)
     decision["command_status"] = command_status
     if command_status["blocked"]:
@@ -10252,17 +10489,27 @@ def reset_advanced_timer(state: str = Query(...), plan_id: str = Query(None)):
 
 @app.get("/api/v1/live")
 def live():
-
+    from burner_presentation import classify
+    snapshot = controller_state_snapshot()
+    command = burner_command_guard.status(snapshot)
+    with heating_runtime.lock:
+        decision = copy.deepcopy(heating_runtime.last_decision)
+    control = {"verified": False}
+    if decision and decision.get("configuration_signature") == heating_configuration_signature():
+        control = {"verified": True, "timestamp": decision.get("evaluated_at"),
+                   "allows_heat": decision.get("enabled") is False or decision.get("requested_before_command_guard") is True}
+    presentation = classify(snapshot, command, control)
     with state_lock:
 
         return {
-            "connected": live_data["connected"],
-            "timestamp": live_data["timestamp"],
+            "burner_presentation": presentation,
+            "connected": snapshot["connected"],
+            "timestamp": snapshot["timestamp"],
             "values": dict(
-                live_data["values"]
+                snapshot["values"]
             ),
             "errors": dict(
-                live_data["errors"]
+                snapshot["errors"]
             ),
             "low_pellet_alarm":
                 get_low_pellet_alarm_state()
