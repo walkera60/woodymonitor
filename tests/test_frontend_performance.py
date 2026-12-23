@@ -2,6 +2,7 @@ import gzip
 import io
 import re
 import sys
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +32,17 @@ class PerformanceTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_lazy_burner_images_reserve_intrinsic_geometry(self):
+        for name in ('burner-card-image.png', 'burner-visual.png'):
+            match = re.search(r'<img\b[^>]*src="/' + re.escape(name) + r'"[^>]*>', self.original)
+            self.assertIsNotNone(match)
+            markup = match.group()
+            self.assertIn('loading="lazy"', markup)
+            with (ROOT / 'web' / name).open('rb') as image:
+                expected = struct.unpack('>II', image.read(24)[16:24])
+            self.assertEqual(tuple(int(re.search(attr + r'="(\d+)"', markup).group(1))
+                                   for attr in ('width', 'height')), expected)
 
     def test_head_css_bundled_preserving_order(self):
         snapshot = Frontend(self.web)
