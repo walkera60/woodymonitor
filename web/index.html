@@ -34,7 +34,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/luxon@3.6.1/build/global/luxon.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1/dist/chartjs-adapter-luxon.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<meta name="woody-xlsx-url" content="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js">
 
 <style>
 :root {
@@ -7276,7 +7276,7 @@ input[type="datetime-local"]#historyTil {
 
                 <div class="burner-visual burner-visual-image">
                     <img
-                        src="/burner-card-image.png"
+                        src="/burner-card-image.png" decoding="async" loading="lazy"
                         class="burner-system-image"
                         alt="Pellet heating system"
                     >
@@ -7428,7 +7428,7 @@ input[type="datetime-local"]#historyTil {
 
 
         <img
-            src="/burner-visual.png"
+            src="/burner-visual.png" decoding="async" loading="lazy"
             class="burner-plant-image"
             alt="Pellet heating system"
         >
@@ -10210,9 +10210,9 @@ function updateLiveDataFreshness() {
 }
 
 
-async function api(path) {
+async function api(path, options = {}) {
     const response = await fetch(API + path, {
-        cache:"no-store"
+        cache:"no-store", ...options
     });
 
     if (!response.ok)
@@ -10221,9 +10221,9 @@ async function api(path) {
     return response.json();
 }
 
-async function loadSystemStatus() {
+async function loadSystemStatus(snapshot) {
     try {
-        const data = await api("/status");
+        const data = snapshot || await api("/status");
         const el = document.getElementById("wifiSignal");
 
         if (!el)
@@ -10278,9 +10278,12 @@ updateTopbarClock();
 setInterval(updateTopbarClock, 1000);
 
 
+let liveReadPending = false;
 async function loadLive() {
+    if (liveReadPending) return;
+    liveReadPending = true;
     try {
-        const data = await api("/live");
+        const data = await api("/live", {signal: AbortSignal.timeout(15000)});
 
         liveData = data.values || {};
         burnerPresentation = data.burner_presentation || null;
@@ -10337,6 +10340,8 @@ async function loadLive() {
         burnerPresentation = {state:'unknown',label:'Ukendt status',blocked:true,mode:null};
         applyBurnerPresentation();
         updateConnection(false);
+    } finally {
+        liveReadPending = false;
     }
 }
 
@@ -14687,6 +14692,7 @@ async function loadStatus() {
             systemStatus.textContent =
                 `${status.parameter_count} live parameters • ${Number(status.history_rows).toLocaleString()} history rows`;
         }
+        return status;
 
     } catch(error) {
 
@@ -16283,6 +16289,28 @@ async function exportHistoryCSV() {
 }
 
 
+let excelLibraryPromise = null;
+function loadExcelLibrary() {
+    if (typeof XLSX !== "undefined") return Promise.resolve();
+    if (!excelLibraryPromise) {
+        excelLibraryPromise = new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = document.querySelector('meta[name="woody-xlsx-url"]').content;
+            const failed = () => {
+                script.remove();
+                reject(new Error("Excel export library could not be loaded."));
+            };
+            script.onload = () => typeof XLSX !== "undefined" ? resolve() : failed();
+            script.onerror = failed;
+            document.head.appendChild(script);
+        }).catch(error => {
+            excelLibraryPromise = null;
+            throw error;
+        });
+    }
+    return excelLibraryPromise;
+}
+
 async function exportHistoryExcel() {
 
     try {
@@ -16299,16 +16327,7 @@ async function exportHistoryExcel() {
             return;
         }
 
-        if (
-            typeof XLSX === "undefined"
-        ) {
-
-            alert(
-                "Excel export library is not loaded."
-            );
-
-            return;
-        }
+        await loadExcelLibrary();
 
         const worksheet =
             XLSX.utils.json_to_sheet(rows);
@@ -18793,17 +18812,7 @@ async function exportPelletPeriodExcel() {
             return;
         }
 
-        if (
-            typeof XLSX ===
-            "undefined"
-        ) {
-
-            alert(
-                "Excel export library is not loaded."
-            );
-
-            return;
-        }
+        await loadExcelLibrary();
 
         const worksheet =
             XLSX.utils.json_to_sheet(
@@ -18910,7 +18919,7 @@ function exportPelletCSV() {
 }
 
 
-function exportPelletExcel() {
+async function exportPelletExcel() {
 
     const rows =
         getPelletExportRows();
@@ -18924,14 +18933,10 @@ function exportPelletExcel() {
         return;
     }
 
-    if (
-        typeof XLSX === "undefined"
-    ) {
-
-        alert(
-            "Excel export library is not loaded."
-        );
-
+    try {
+        await loadExcelLibrary();
+    } catch (error) {
+        alert(error.message);
         return;
     }
 
@@ -25021,7 +25026,9 @@ function activityTypeClass(type) {
 }
 
 
+let activityLogPending = false;
 async function loadActivityLog() {
+    if (activityLogPending) return;
 
     const container =
         document.getElementById("activityLog");
@@ -25029,12 +25036,14 @@ async function loadActivityLog() {
     if (!container)
         return;
 
+    activityLogPending = true;
     try {
 
         const response =
             await fetch(
                 "/api/v1/log?limit=500",
                 {
+                    signal: AbortSignal.timeout(15000),
                     cache:"no-store"
                 }
             );
@@ -25173,6 +25182,8 @@ async function loadActivityLog() {
                 Log error: ${esc(error.message)}
             </div>
         `;
+    } finally {
+        activityLogPending = false;
     }
 }
 
@@ -25844,8 +25855,15 @@ function showPage(page) {
 
     window.scrollTo({top:0,behavior:"smooth"});
 
-    if (page === "dashboard")
-        setTimeout(updateHistoryChart,50);
+    if (page === "dashboard") {
+        setTimeout(() => {
+            if (!initialHistoryStarted) startHistoryOnce();
+            else updateHistoryChart();
+            updateSiloForecast();
+        }, 50);
+    }
+
+    if (page === "settings") startSettingsReads();
 
     if (page === "consumption")
         setTimeout(updatePelletChart,50);
@@ -27206,24 +27224,34 @@ async function saveSiloRefill() {
     }
 }
 
+let initialHistoryStarted = false;
+let settingsReadsStarted = false;
+
+function woodyActivePage(page) {
+    return document.getElementById("page-" + page)?.classList.contains("active");
+}
+
+function startHistoryOnce() {
+    if (initialHistoryStarted) return;
+    initialHistoryStarted = true;
+    return loadHistoryParameters();
+}
+
+function startSettingsReads() {
+    if (settingsReadsStarted) return;
+    settingsReadsStarted = true;
+    return Promise.allSettled([loadControllerSettings(), loadMqttSettings(), loadFeederSettings()]);
+}
+
 async function initialize() {
-
-    /*
-     * Dashboard startup:
-     *
-     * History starts immediately.
-     * Independent application data loads in parallel.
-     * Consumption chart is loaded only when the
-     * Consumption page is opened.
-     */
-
-    const historyPromise =
-        loadHistoryParameters();
-
-    const startupPromises = [
-        loadLive(),
-        loadControllerSettings(),
-        loadStatus(),
+    // Give live values and alarm status first access to the connection.
+    const live = loadLive();
+    updateAutoUpdateButtons();
+    const status = loadStatus().then(snapshot => loadSystemStatus(snapshot));
+    const forecast = updateSiloForecast();
+    // Never hold the secondary UI indefinitely if a live request is slow.
+    await Promise.race([live, new Promise(resolve => setTimeout(resolve, 750))]);
+    await Promise.allSettled([
         loadTimezoneSettings(),
         loadCleaningSettings(),
         loadCleaningAnalysis(),
@@ -27231,48 +27259,29 @@ async function initialize() {
         loadTimerHeatOverlay(),
         loadWeatherCompensationStatus(),
         loadHomeAssistantSettings(),
-        loadMqttSettings()
-    ];
-
-    updateAutoUpdateButtons();
-
-    await Promise.allSettled(
-        [
-            historyPromise,
-            ...startupPromises
-        ]
-    );
-
-    /*
-     * Silo forecast starts independently outside initialize().
-     * This prevents normal dashboard startup from delaying it.
-     */
+        loadSiloCapacity(),
+        loadPelletPrice()
+    ]);
+    await Promise.allSettled([status, forecast]);
 }
 
-/*
- * Silo forecast has its own startup path.
- *
- * Do not wait for initialize(), because initial History,
- * pellet charts and other dashboard requests can take several
- * seconds before initialize() completes.
- */
-setTimeout(
-    updateSiloForecast,
-    0
-);
+initialize();
+setTimeout(() => {
+    if (woodyActivePage("dashboard")) startHistoryOnce();
+}, 850);
 
-initialize().finally(() => {
-    /*
-     * WiFi/system status uses the same /status endpoint as the
-     * main startup status request. Load it after critical startup
-     * has completed to avoid two simultaneous /status requests.
-     */
-    loadSystemStatus();
-});
 
 setInterval(loadSystemStatus, 30000);
 
 setInterval(loadLive,5000);
+
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+        loadLive();
+        if (woodyActivePage("dashboard")) updateSiloForecast();
+        if (woodyActivePage("log")) loadActivityLog();
+    }
+});
 
 
 setInterval(runGraphAutoUpdate,60000);
@@ -27314,12 +27323,14 @@ setInterval(() => {
 
 },15000);
 
-setInterval(updateSiloForecast,15000);
-setInterval(loadActivityLog,10000);
+setInterval(() => {
+    if (!document.hidden && woodyActivePage("dashboard")) updateSiloForecast();
+}, 15000);
+setInterval(() => {
+    if (!document.hidden && woodyActivePage("log")) loadActivityLog();
+}, 10000);
 
-loadPelletPrice();
-loadFeederSettings();
-loadSiloCapacity();
+
 
 
 setInterval(loadCleaningAnalysis, 60000);

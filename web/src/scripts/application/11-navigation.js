@@ -30,8 +30,15 @@ function showPage(page) {
 
     window.scrollTo({top:0,behavior:"smooth"});
 
-    if (page === "dashboard")
-        setTimeout(updateHistoryChart,50);
+    if (page === "dashboard") {
+        setTimeout(() => {
+            if (!initialHistoryStarted) startHistoryOnce();
+            else updateHistoryChart();
+            updateSiloForecast();
+        }, 50);
+    }
+
+    if (page === "settings") startSettingsReads();
 
     if (page === "consumption")
         setTimeout(updatePelletChart,50);

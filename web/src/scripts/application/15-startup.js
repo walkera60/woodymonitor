@@ -1,21 +1,31 @@
+let initialHistoryStarted = false;
+let settingsReadsStarted = false;
+
+function woodyActivePage(page) {
+    return document.getElementById("page-" + page)?.classList.contains("active");
+}
+
+function startHistoryOnce() {
+    if (initialHistoryStarted) return;
+    initialHistoryStarted = true;
+    return loadHistoryParameters();
+}
+
+function startSettingsReads() {
+    if (settingsReadsStarted) return;
+    settingsReadsStarted = true;
+    return Promise.allSettled([loadControllerSettings(), loadMqttSettings(), loadFeederSettings()]);
+}
+
 async function initialize() {
-
-    /*
-     * Dashboard startup:
-     *
-     * History starts immediately.
-     * Independent application data loads in parallel.
-     * Consumption chart is loaded only when the
-     * Consumption page is opened.
-     */
-
-    const historyPromise =
-        loadHistoryParameters();
-
-    const startupPromises = [
-        loadLive(),
-        loadControllerSettings(),
-        loadStatus(),
+    // Give live values and alarm status first access to the connection.
+    const live = loadLive();
+    updateAutoUpdateButtons();
+    const status = loadStatus().then(snapshot => loadSystemStatus(snapshot));
+    const forecast = updateSiloForecast();
+    // Never hold the secondary UI indefinitely if a live request is slow.
+    await Promise.race([live, new Promise(resolve => setTimeout(resolve, 750))]);
+    await Promise.allSettled([
         loadTimezoneSettings(),
         loadCleaningSettings(),
         loadCleaningAnalysis(),
@@ -23,48 +33,29 @@ async function initialize() {
         loadTimerHeatOverlay(),
         loadWeatherCompensationStatus(),
         loadHomeAssistantSettings(),
-        loadMqttSettings()
-    ];
-
-    updateAutoUpdateButtons();
-
-    await Promise.allSettled(
-        [
-            historyPromise,
-            ...startupPromises
-        ]
-    );
-
-    /*
-     * Silo forecast starts independently outside initialize().
-     * This prevents normal dashboard startup from delaying it.
-     */
+        loadSiloCapacity(),
+        loadPelletPrice()
+    ]);
+    await Promise.allSettled([status, forecast]);
 }
 
-/*
- * Silo forecast has its own startup path.
- *
- * Do not wait for initialize(), because initial History,
- * pellet charts and other dashboard requests can take several
- * seconds before initialize() completes.
- */
-setTimeout(
-    updateSiloForecast,
-    0
-);
+initialize();
+setTimeout(() => {
+    if (woodyActivePage("dashboard")) startHistoryOnce();
+}, 850);
 
-initialize().finally(() => {
-    /*
-     * WiFi/system status uses the same /status endpoint as the
-     * main startup status request. Load it after critical startup
-     * has completed to avoid two simultaneous /status requests.
-     */
-    loadSystemStatus();
-});
 
 setInterval(loadSystemStatus, 30000);
 
 setInterval(loadLive,5000);
+
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+        loadLive();
+        if (woodyActivePage("dashboard")) updateSiloForecast();
+        if (woodyActivePage("log")) loadActivityLog();
+    }
+});
 
 
 setInterval(runGraphAutoUpdate,60000);
@@ -106,12 +97,14 @@ setInterval(() => {
 
 },15000);
 
-setInterval(updateSiloForecast,15000);
-setInterval(loadActivityLog,10000);
+setInterval(() => {
+    if (!document.hidden && woodyActivePage("dashboard")) updateSiloForecast();
+}, 15000);
+setInterval(() => {
+    if (!document.hidden && woodyActivePage("log")) loadActivityLog();
+}, 10000);
 
-loadPelletPrice();
-loadFeederSettings();
-loadSiloCapacity();
+
 
 
 setInterval(loadCleaningAnalysis, 60000);

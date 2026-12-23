@@ -491,9 +491,9 @@ function updateLiveDataFreshness() {
 }
 
 
-async function api(path) {
+async function api(path, options = {}) {
     const response = await fetch(API + path, {
-        cache:"no-store"
+        cache:"no-store", ...options
     });
 
     if (!response.ok)
@@ -502,9 +502,9 @@ async function api(path) {
     return response.json();
 }
 
-async function loadSystemStatus() {
+async function loadSystemStatus(snapshot) {
     try {
-        const data = await api("/status");
+        const data = snapshot || await api("/status");
         const el = document.getElementById("wifiSignal");
 
         if (!el)
@@ -559,9 +559,12 @@ updateTopbarClock();
 setInterval(updateTopbarClock, 1000);
 
 
+let liveReadPending = false;
 async function loadLive() {
+    if (liveReadPending) return;
+    liveReadPending = true;
     try {
-        const data = await api("/live");
+        const data = await api("/live", {signal: AbortSignal.timeout(15000)});
 
         liveData = data.values || {};
         burnerPresentation = data.burner_presentation || null;
@@ -618,6 +621,8 @@ async function loadLive() {
         burnerPresentation = {state:'unknown',label:'Ukendt status',blocked:true,mode:null};
         applyBurnerPresentation();
         updateConnection(false);
+    } finally {
+        liveReadPending = false;
     }
 }
 

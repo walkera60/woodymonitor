@@ -607,17 +607,7 @@ async function exportPelletPeriodExcel() {
             return;
         }
 
-        if (
-            typeof XLSX ===
-            "undefined"
-        ) {
-
-            alert(
-                "Excel export library is not loaded."
-            );
-
-            return;
-        }
+        await loadExcelLibrary();
 
         const worksheet =
             XLSX.utils.json_to_sheet(
@@ -724,7 +714,7 @@ function exportPelletCSV() {
 }
 
 
-function exportPelletExcel() {
+async function exportPelletExcel() {
 
     const rows =
         getPelletExportRows();
@@ -738,14 +728,10 @@ function exportPelletExcel() {
         return;
     }
 
-    if (
-        typeof XLSX === "undefined"
-    ) {
-
-        alert(
-            "Excel export library is not loaded."
-        );
-
+    try {
+        await loadExcelLibrary();
+    } catch (error) {
+        alert(error.message);
         return;
     }
 
