@@ -195,7 +195,9 @@ function activityTypeClass(type) {
 }
 
 
+let activityLogPending = false;
 async function loadActivityLog() {
+    if (activityLogPending) return;
 
     const container =
         document.getElementById("activityLog");
@@ -203,12 +205,14 @@ async function loadActivityLog() {
     if (!container)
         return;
 
+    activityLogPending = true;
     try {
 
         const response =
             await fetch(
                 "/api/v1/log?limit=500",
                 {
+                    signal: AbortSignal.timeout(15000),
                     cache:"no-store"
                 }
             );
@@ -347,6 +351,8 @@ async function loadActivityLog() {
                 Log error: ${esc(error.message)}
             </div>
         `;
+    } finally {
+        activityLogPending = false;
     }
 }
 

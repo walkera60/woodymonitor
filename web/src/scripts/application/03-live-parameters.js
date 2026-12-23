@@ -672,6 +672,7 @@ async function loadStatus() {
             systemStatus.textContent =
                 `${status.parameter_count} live parameters • ${Number(status.history_rows).toLocaleString()} history rows`;
         }
+        return status;
 
     } catch(error) {
 

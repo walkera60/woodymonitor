@@ -1573,6 +1573,28 @@ async function exportHistoryCSV() {
 }
 
 
+let excelLibraryPromise = null;
+function loadExcelLibrary() {
+    if (typeof XLSX !== "undefined") return Promise.resolve();
+    if (!excelLibraryPromise) {
+        excelLibraryPromise = new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = document.querySelector('meta[name="woody-xlsx-url"]').content;
+            const failed = () => {
+                script.remove();
+                reject(new Error("Excel export library could not be loaded."));
+            };
+            script.onload = () => typeof XLSX !== "undefined" ? resolve() : failed();
+            script.onerror = failed;
+            document.head.appendChild(script);
+        }).catch(error => {
+            excelLibraryPromise = null;
+            throw error;
+        });
+    }
+    return excelLibraryPromise;
+}
+
 async function exportHistoryExcel() {
 
     try {
@@ -1589,16 +1611,7 @@ async function exportHistoryExcel() {
             return;
         }
 
-        if (
-            typeof XLSX === "undefined"
-        ) {
-
-            alert(
-                "Excel export library is not loaded."
-            );
-
-            return;
-        }
+        await loadExcelLibrary();
 
         const worksheet =
             XLSX.utils.json_to_sheet(rows);

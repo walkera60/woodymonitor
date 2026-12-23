@@ -48,3 +48,4 @@ test-results/
 
 # Runtime-generated frontend cache
 web/frontend-assets/
+web/vendor-*.js

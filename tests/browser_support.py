@@ -19,7 +19,9 @@ def prepare_browser_assets(html, root=ROOT):
     if not cache.resolve().is_relative_to(root.resolve()):
         raise ValueError('Browser cache escapes the checkout')
     cache.mkdir(parents=True, exist_ok=True)
-    for url in re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html, re.I):
+    urls = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html, re.I)
+    urls += re.findall(r'<meta name="woody-xlsx-url" content="([^"]+)">', html)
+    for url in urls:
         parsed = urlparse(url)
         if parsed.scheme != 'https' or parsed.hostname != 'cdn.jsdelivr.net' or not re.search(r'@\d+\.\d+', parsed.path):
             raise ValueError('Unpinned or unexpected external test library: ' + url)
