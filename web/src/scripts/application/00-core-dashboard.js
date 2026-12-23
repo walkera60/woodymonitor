@@ -996,11 +996,24 @@ function cleaningDaysSince(component = "grate") {
     const anchor = cleaningSettings._receivedAt;
     const now = Number.isFinite(anchor) && Number.isFinite(Date.parse(cleaningSettings.as_of))
         ? Date.parse(cleaningSettings.as_of) + performance.now() - anchor : Date.now();
-    return Math.max(0, Math.floor((now - last) / 86400000));
+    const zone = cleaningSettings.timezone || "UTC";
+    // Convert to local calendar dates before subtraction, including DST days.
+    try {
+        const format = new Intl.DateTimeFormat("en-CA", {timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit"});
+        const day = ms => {
+            const parts = Object.fromEntries(format.formatToParts(new Date(ms)).map(p => [p.type, p.value]));
+            return Date.UTC(Number(parts.year), Number(parts.month)-1, Number(parts.day));
+        };
+        return Math.max(0, Math.round((day(now) - day(last)) / 86400000));
+    } catch (error) {
+        return Number.isFinite(item?.cleaning_days) ? item.cleaning_days : null;
+    }
 }
 
 function acceptCleaningSettings(settings) {
+    const previousTimezone = cleaningSettings.timezone;
     cleaningSettings = settings;
+    cleaningSettings.timezone = settings.timezone || previousTimezone || "UTC";
     cleaningSettings._receivedAt = performance.now();
 }
 
@@ -1249,9 +1262,11 @@ function renderCleaningIndicator() {
             const hasPercent = Number.isFinite(data?.percent);
             row.dataset.status = data?.status || "learning";
             const calibration = data?.calibration;
-            row.querySelector(".cleaning-value").textContent = hasPercent ? data.percent + "%"
+            row.querySelector(".cleaning-value").textContent = hasPercent ? data.percent + "%" + (data.retained ? "*" : "")
                 : data?.status === "check" ? "Check" : cleaningAnalysis?.unavailable ? "Unavailable"
-                : calibration ? "Kalibrerar " + calibration.stable_blocks + "/" + calibration.required_blocks : "Learning";
+                : calibration?.expired ? "No reference"
+                : calibration ? "Calibrating " + calibration.stable_blocks + "/" + calibration.required_blocks
+                : data?.status === "waiting" ? "Waiting data" : "Learning";
             const bar = row.querySelector(".cleaning-bar");
             const fill = hasPercent ? data.percent : calibration?.progress_percent || 0;
             bar.style.setProperty("--cleaning-fill", fill + "%");
@@ -1318,9 +1333,11 @@ function renderCleaningDetails() {
         const days = cleaningDaysSince(name);
         line(section, "Cleaning Days: " + (days === null ? "Not registered" : `${days} day${days === 1 ? "" : "s"}`));
         line(section, data?.reason || "Calibrating");
+        if (Number.isFinite(data?.measurement_percent)) line(section, "Current matched temperature index: " + data.measurement_percent + "%");
+        if (data?.retained) line(section, "* Retained advisory index since last documented cleaning; not a current soot measurement.");
         if (data?.calibration) {
             const progress = data.calibration;
-            line(section, "Kalibrerar: " + progress.stable_blocks + "/" + progress.required_blocks +
+            line(section, "Calibrating: " + progress.stable_blocks + "/" + progress.required_blocks +
                 " stable ten-minute measurements · " + progress.elapsed_hours.toFixed(1) + "/" +
                 progress.required_hours + " hours (" + progress.progress_percent + "%). " +
                 "Source: " + progress.sensor + ".");
@@ -1341,7 +1358,7 @@ function renderCleaningDetails() {
         warning.className = "cleaning-safety-warning";
         warning.setAttribute("role", "alert");
     }
-    line(content, "Percentages are an advisory temperature-drift index, not measured soot. Startup and unstable operation are excluded; runtime is inferred from power history. Existing controller alarms always apply.");
+    line(content, "Percentages are the highest validated advisory temperature-drift index since the last cleaning, not measured soot. The current corrected temperature may rise or fall. Startup and unstable operation are excluded; runtime is inferred from power history. Existing controller alarms always apply.");
     line(content, "Cleaning history", "h3");
     const history = cleaningAnalysis?.history || cleaningSettings.history || [];
     if (!history.length) line(content, "No classified cleaning registered.");

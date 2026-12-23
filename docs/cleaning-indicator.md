@@ -13,7 +13,9 @@ and is already included in Woody Monitor backups. `components.boiler` and
 `components.grate` each contain `last_cleaning` and a frozen `reference`.
 `history` records UTC timestamps and the cleaning target. `Both Cleaned` writes
 one event and gives both components exactly the same timestamp. A clean resets
-only the selected component's reference. The legacy `last_cleaning` and
+only the selected component's reference and retained index. Calendar days count
+local date boundaries in Woody Monitor's configured timezone, independently
+of reference calibration. The legacy `last_cleaning` and
 `interval_days` fields continue to serve the existing burner/grate calendar
 reminder; boiler-only cleaning does not reset that reminder.
 
@@ -48,7 +50,9 @@ The clean reference is the **earliest** adequate stable operation in the first
 72 hours after the component's documented cleaning: at least 24 ten-minute
 blocks spanning six hours. It is then frozen. Retained historical data can be
 used to learn this period retrospectively. Without those data the component
-stays Learning rather than treating a later dirty period as a clean reference.
+reports an expired calibration rather than treating a later dirty period as a
+clean reference. Before expiry the UI shows progress; a learned reference with
+insufficient recent comparable operation is marked as waiting for data.
 
 Compare each eligible recent block to at least three reference blocks within:
 
@@ -84,6 +88,14 @@ to 0–100%. The initial, explicitly disclosed advisory scales are a sustained
 corrected rise of **20 °C for Boiler** and **8 °C for Grate** at 100%. These are
 maintenance heuristics, not manufacturer safety limits. They need validation
 against documented cleaning cycles and physical inspection at this installation.
+The displayed maintenance index retains the highest validated estimate observed
+since the last documented cleaning, persisted separately per component. It does
+not decrease when temperature drift drops or data become unavailable. An
+asterisk identifies a retained value; details show the current estimate and raw
+corrected drift separately. The first valid estimate initializes the index;
+previous maxima are not reconstructed. Forecasts are suppressed when the index
+is retained rather than current. This is a conservative maintenance aid, not a
+measurement of actual accumulated soot. Safety warnings override the index.
 Green is below 50%, yellow 50–95%, red 100%. A red cleaning index recommends
 inspection/cleaning; it is not an alarm or a command to the burner.
 
@@ -136,3 +148,4 @@ The browser test compares full card dimensions with and without the indicator
 at four widths in both designs, verifies alignment with the Cleaning button, tests all
 three mocked registrations, Learning, colors, the dialog and alarm preservation.
 No real cleaning event, reference or settings update is registered during tests.
+

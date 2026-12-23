@@ -33,19 +33,20 @@ def stamp(value):
 
 
 def cleaning_days(value, now):
-    """Elapsed complete 24-hour periods; calibration and local dates are irrelevant."""
+    """Calendar days in the configured local timezone, independent of calibration."""
     cleaned = stamp(value)
     if cleaned is None:
         return None
     if now.tzinfo is None:
         raise ValueError('Current time must include a timezone')
-    return max(0, int((now.astimezone(UTC) - cleaned).total_seconds() // 86400))
+    return max(0, (now.date() - cleaned.astimezone(now.tzinfo).date()).days)
 
 
 def cleaning_snapshot(settings, now):
     """Derived API fields only: never persist counters or alter historical dates."""
     result = copy.deepcopy(settings)
     result['as_of'] = now.astimezone(UTC).isoformat()
+    result['timezone'] = getattr(now.tzinfo, 'key', 'UTC')
     result['cleaning_days'] = cleaning_days(result.get('last_cleaning'), now)
     for component in result.get('components', {}).values():
         component['cleaning_days'] = cleaning_days(component.get('last_cleaning'), now)
@@ -278,28 +279,8 @@ def calibration_progress(blocks, sensor, cleaned, now):
             'elapsed_hours': round(elapsed, 1), 'required_hours': 6,
             'progress_percent': percent, 'window_hours': 72,
             'sensor': sensor,
-            'complete': len(rows) >= 24 and elapsed >= 6}
-
-
-def calibration_progress(blocks, sensor, cleaned, now):
-    """Summarize eligible post-clean blocks without treating partial data as a baseline."""
-    deadline = min(cleaned + timedelta(hours=72), now)
-    rows = [row for row in blocks
-            if cleaned.timestamp() <= row['t'] <= deadline.timestamp()
-            and sensor in row and all(key in row for key in REQUIRED)]
-    features = list(REQUIRED)
-    features.extend(key for key in ('boiler_return_temp', 'oxygen')
-                    if rows and sum(key in row for row in rows) >= .9 * len(rows))
-    rows = [row for row in rows if all(key in row for key in features)]
-    elapsed = ((rows[-1]['t'] - rows[0]['t']) / 3600) if len(rows) >= 2 else 0.0
-    block_progress = min(1.0, len(rows) / 24)
-    time_progress = min(1.0, elapsed / 6)
-    percent = round(100 * min(block_progress, time_progress))
-    return {'stable_blocks': len(rows), 'required_blocks': 24,
-            'elapsed_hours': round(elapsed, 1), 'required_hours': 6,
-            'progress_percent': percent, 'window_hours': 72,
-            'sensor': sensor,
-            'complete': len(rows) >= 24 and elapsed >= 6}
+            'complete': len(rows) >= 24 and elapsed >= 6,
+            'expired': now >= cleaned + timedelta(hours=72)}
 
 
 def analyze_component(name, component, blocks, now):
@@ -322,6 +303,8 @@ def analyze_component(name, component, blocks, now):
             f"Calibrating clean baseline: {progress['stable_blocks']}/{progress['required_blocks']} stable blocks; "
             f"{progress['elapsed_hours']:.1f}/{progress['required_hours']} stable hours within 72 hours after cleaning."
         )
+        if progress['expired']:
+            result['reason'] = 'Insufficient stable data within the first 72 hours after cleaning; no reliable clean reference. Inspect available history; do not reset unless actually cleaned.'
         return result, None
     result.update(reference_c=round(reference['temperature_c'], 1),
                   normalized_for=reference['features'], reference_blocks=len(reference['samples']))
@@ -337,6 +320,7 @@ def analyze_component(name, component, blocks, now):
     result['influences'] = {k: correlation(blocks, k, sensor) for k in TOLERANCES}
     recent = [(t,d) for t,d in matched if t >= (now-timedelta(hours=6)).timestamp()]
     if len(recent) < 6 or recent[-1][0] - recent[0][0] < 50*60 or (now.timestamp()-recent[-1][0]) > 2*3600:
+        result['status'] = 'waiting'
         result['reason'] = 'Need an hour of recent, stable operation matching the clean reference.'
         return result, reference
     drift = median(d for _,d in recent)
@@ -352,6 +336,41 @@ def analyze_component(name, component, blocks, now):
                   reason='Matched-condition temperature drift; advisory index, not measured soot.',
                   advisory_rise_c=threshold)
     return result, reference
+
+
+def retain_cycle_index(component, result, blocked=False):
+    """Hold advisory peak for this documented cycle; raw drift stays independent.
+
+    Call while holding the settings lock with current cycle state. Only valid
+    matched-temperature estimates can raise the peak, never a safety warning.
+    A documented cleaning replaces the component and removes its previous peak.
+    """
+    if not stamp(component.get('last_cleaning')) or blocked:
+        return False
+    peak = component.get('peak_percent')
+    if not finite(peak) or not 0 <= peak <= 100:
+        peak = None
+    raw = result.get('percent')
+    valid = (finite(raw) and 0 <= raw <= 100
+             and result.get('status') in ('normal', 'approaching', 'recommended'))
+    changed = False
+    result['measurement_percent'] = raw if valid else None
+    if valid and (peak is None or raw > peak):
+        peak = raw
+        component['peak_percent'] = peak
+        changed = True
+    if peak is None:
+        return changed
+    result['retained'] = not valid or raw < peak
+    result['percent'] = peak
+    result['status'] = ('recommended' if peak >= 100 else
+                        'approaching' if peak >= 50 else 'normal')
+    if result['retained']:
+        result['forecast'] = None
+        reason = result.get('reason') or ''
+        result['reason'] = (reason + ' Holding the highest validated advisory index since the last documented cleaning; '
+                            'a lower or unavailable temperature estimate does not reset the index.').strip()
+    return changed
 
 
 def chute_safety(live, reference=None, now=None):

@@ -97,12 +97,12 @@ with sync_playwright() as pw:
             assert abs(bounds['x']+bounds['width']-(footer['x']+footer['width']-right_padding))<2
             assert button['x']+button['width']<=bounds['x'],(width,mode,button,bounds)
             assert indicator.locator('[data-component="boiler"] .cleaning-value').inner_text()=='25%'
-            assert indicator.locator('[data-component="grate"] .cleaning-value').inner_text()=='Kalibrerar 0/24'
+            assert indicator.locator('[data-component="grate"] .cleaning-value').inner_text()=='Calibrating 0/24'
             assert indicator.locator('.cleaning-bar').count()==2
-    # Full elapsed days in the shared footer of both Burner designs. Server clock
+    # Local calendar days in the shared footer of both Burner designs. Server clock
     # wins over a wrong client clock/timezone; predictor percentage cannot reset it.
     page.evaluate("""() => {
-        acceptCleaningSettings({as_of:'2026-11-23T07:00:00+01:00',interval_days:10,
+        acceptCleaningSettings({as_of:'2026-11-23T07:00:00+01:00',timezone:'Europe/Copenhagen',interval_days:10,
             last_cleaning:'2026-11-22T16:31:37.864713+00:00',components:{
             boiler:{last_cleaning:'2026-11-21T10:56:16.774493+00:00'},
             grate:{last_cleaning:'2026-11-22T16:31:37.864713+00:00'}}});
@@ -115,19 +115,19 @@ with sync_playwright() as pw:
             page.evaluate("mode=>{document.getElementById('burnerClassicBody').style.display=mode==='classic'?'':'none';document.getElementById('burnerVisualBody').style.display=mode==='visual'?'block':'none';}",mode)
             status=page.locator('#burnerCleaningStatus')
             assert status.is_visible()
-            assert status.inner_text()=='Boiler 1 day\nGrate 0 days',status.inner_text()
+            assert status.inner_text()=='Boiler 2 days\nGrate 1 day',status.inner_text()
             assert status.evaluate('e=>e.scrollWidth<=e.clientWidth'),(width,mode)
     page.evaluate("""() => {
         cleaningAnalysis={components:{boiler:{status:'learning',percent:null},grate:{status:'normal',percent:0}}};
         renderCleaningIndicator();updateCleaningStatus();
     }""")
-    assert page.locator('#burnerCleaningStatus').inner_text()=='Boiler 1 day\nGrate 0 days'
+    assert page.locator('#burnerCleaningStatus').inner_text()=='Boiler 2 days\nGrate 1 day'
     page.evaluate('async()=>{await loadCleaningAnalysis();}')
     indicator.click()
     dialog=page.locator('#cleaningDetails')
     assert dialog.is_visible()
     assert 'Reference: 100 °C' in dialog.inner_text()
-    assert 'Kalibrerar: 0/24 stable ten-minute measurements' in dialog.inner_text()
+    assert 'Calibrating: 0/24 stable ten-minute measurements' in dialog.inner_text()
     assert 'Corrected current: 105 °C' in dialog.inner_text()
     assert '14–28 days' in dialog.inner_text()
     assert 'not measured soot' in dialog.inner_text()

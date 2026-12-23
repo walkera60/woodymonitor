@@ -14,19 +14,21 @@ UTC = timezone.utc
 CLEAN = datetime(2026, 11, 21, 10, 56, 16, 774493, tzinfo=UTC)
 
 class DaysTests(unittest.TestCase):
-    def test_full_days_at_boundary_and_date_change(self):
-        for elapsed, expected in [(0,0),(12,0),(24,1),(44,1),(48,2)]:
+    def test_calendar_days_at_local_midnight(self):
+        for elapsed, expected in [(0,0),(12,0),(14,1),(24,1),(44,2),(48,2)]:
             self.assertEqual(cleaning_days(CLEAN.isoformat(), CLEAN+timedelta(hours=elapsed)), expected)
-        self.assertEqual(cleaning_days(CLEAN.isoformat(), CLEAN+timedelta(days=2,microseconds=-1)),1)
+        midnight=datetime(2026,11,22,tzinfo=UTC)
+        self.assertEqual(cleaning_days(CLEAN.isoformat(),midnight-timedelta(microseconds=1)),0)
+        self.assertEqual(cleaning_days(CLEAN.isoformat(),midnight),1)
         self.assertEqual(cleaning_days(None,CLEAN),None)
         self.assertEqual(cleaning_days('invalid',CLEAN),None)
         self.assertEqual(cleaning_days(CLEAN.isoformat(),CLEAN-timedelta(days=1)),0)
 
-    def test_timezone_offsets_and_dst_use_elapsed_24_hours(self):
+    def test_timezone_offsets_and_dst_use_calendar_days(self):
         now = CLEAN+timedelta(hours=48)
         for zone in [UTC,ZoneInfo('Europe/Copenhagen'),ZoneInfo('America/New_York')]:
             self.assertEqual(cleaning_days(CLEAN.astimezone(zone).isoformat(),now.astimezone(zone)),2)
-        for start,end,expected in [('2026-03-28T12:00:00+01:00','2026-03-29T12:00:00+02:00',0),
+        for start,end,expected in [('2026-03-28T12:00:00+01:00','2026-03-29T12:00:00+02:00',1),
                                    ('2026-10-24T12:00:00+02:00','2026-10-25T12:00:00+01:00',1)]:
             self.assertEqual(cleaning_days(start,datetime.fromisoformat(end)),expected)
 
@@ -52,11 +54,11 @@ class PersistenceTests(ApiTests):
         self.ns['cleaning_settings']=settings
         cached={'references':{},'components':copy.deepcopy(settings['components'])}
         self.ns['cleaning_analyzer'].evaluate=lambda *args:copy.deepcopy(cached)
-        clock={'now':CLEAN+timedelta(days=2,microseconds=-1)}
+        clock={'now':datetime(2026,11,23,tzinfo=UTC)-timedelta(microseconds=1)}
         fake=SimpleNamespace(now=lambda zone:clock['now'])
         self.ns['datetime']=fake
         api=monitor_functions('get_cleaning_settings_api',get_cleaning_settings=self.ns['get_cleaning_settings'],
-                              cleaning_snapshot=cleaning_snapshot,datetime=fake)
+                              cleaning_snapshot=cleaning_snapshot,datetime=fake,get_timezone=lambda:UTC)
         for expected in [1,2]:
             self.assertEqual(api['get_cleaning_settings_api']()['components']['boiler']['cleaning_days'],expected)
             self.assertEqual(self.ns['get_cleaning_analysis_api']()['components']['boiler']['cleaning_days'],expected)
