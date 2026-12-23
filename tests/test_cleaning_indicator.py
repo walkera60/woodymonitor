@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cleaning_indicator import (CleaningAnalyzer, analyze_component, chute_safety, forecast,
-    learn_reference, matched_delta, normalize_settings, record_cleaning, stable_blocks, read_history, calibration_progress, cleaning_days, cleaning_snapshot)
+    learn_reference, matched_delta, normalize_settings, record_cleaning, stable_blocks, read_history, calibration_progress, cleaning_days, cleaning_snapshot, retain_cycle_index)
 from test_heating_control import monitor_functions
 
 UTC = timezone.utc
@@ -215,7 +215,7 @@ class ApiTests(unittest.TestCase):
             cleaning_settings=self.settings, cleaning_settings_lock=threading.Lock(),
             CLEANING_SETTINGS_FILE=str(self.path), DEFAULT_CLEANING_INTERVAL_DAYS=30,
             normalize_settings=normalize_settings, record_cleaning=record_cleaning,
-            chute_safety=chute_safety, cleaning_snapshot=cleaning_snapshot, sqlite3=sqlite3, state_lock=threading.Lock(),
+            chute_safety=chute_safety, cleaning_snapshot=cleaning_snapshot, retain_cycle_index=retain_cycle_index, get_timezone=lambda: UTC, sqlite3=sqlite3, state_lock=threading.Lock(),
             live_data={'connected':True,'values':{'chute_temp':75,'chute_temp_max':70}},
             cleaning_analyzer=SimpleNamespace(evaluate=lambda *a: {
                 'references':{}, 'components':{'grate':{'percent':80,'forecast':{'latest_days':7}}}}))
@@ -243,6 +243,44 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(result['components']['grate']['percent'])
         self.assertIsNone(result['components']['grate']['forecast'])
         self.assertEqual(self.ns['live_data']['values']['alarm'],'Real controller alarm')
+
+    def test_cycle_peak_persists_across_restart_and_only_resets_target(self):
+        self.ns['cleaning_settings']=record_cleaning(self.settings, 'both', START)
+        self.ns['live_data']['connected']=False
+        def evaluate(snapshot, now):
+            return {'references': {}, 'components': {
+                'boiler': {'status':'normal','percent':raw[0], 'forecast':{'latest_days':7}},
+                'grate': {'status':'normal','percent':raw[1]}}}
+        raw=[45,35]
+        self.ns['cleaning_analyzer'].evaluate=evaluate
+        self.ns['get_cleaning_analysis_api']()
+        self.ns['load_cleaning_settings']()
+        self.assertEqual(self.ns['cleaning_settings']['components']['boiler']['peak_percent'],45)
+        raw[:]=[20,10]
+        result=self.ns['get_cleaning_analysis_api']()['components']
+        self.assertEqual(result['boiler']['percent'],45)
+        self.assertEqual(result['boiler']['measurement_percent'],20)
+        self.assertTrue(result['boiler']['retained'])
+        self.assertIsNone(result['boiler']['forecast'])
+        self.assertEqual(result['grate']['percent'],35)
+        self.ns['register_cleaning']('grate')
+        self.assertNotIn('peak_percent',self.ns['cleaning_settings']['components']['grate'])
+        self.assertEqual(self.ns['cleaning_settings']['components']['boiler']['peak_percent'],45)
+
+    def test_cycle_peak_does_not_increase_from_safety_or_missing_data(self):
+        component={'last_cleaning':START.isoformat(),'peak_percent':60}
+        result={'status':'recommended','percent':100}
+        self.assertFalse(retain_cycle_index(component,result,blocked=True))
+        self.assertEqual(component['peak_percent'],60)
+        result={'status':'waiting','percent':None,'reason':'No comparable data'}
+        self.assertFalse(retain_cycle_index(component,result))
+        self.assertEqual(result['percent'],60)
+        self.assertTrue(result['retained'])
+        self.assertIsNone(result['measurement_percent'])
+        result={'status':'approaching','percent':80}
+        self.assertTrue(retain_cycle_index(component,result))
+        self.assertEqual(component['peak_percent'],80)
+        self.assertFalse(result['retained'])
 
     def test_reference_from_old_cycle_is_not_saved(self):
         def evaluate(snapshot, now):

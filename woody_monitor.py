@@ -32,7 +32,7 @@ import uvicorn
 from Scotteprotocol.protocol import Protocol
 from database import Database
 from silo_forecast import (SnapshotCache, as_utc, average_per_day, build_forecast_snapshot, detect_verified_refill, downsample_history, normalize_history, stabilize_history, suppress_undocumented_increases, verified_refill_level)
-from cleaning_indicator import CleaningAnalyzer, normalize_settings, record_cleaning, chute_safety, cleaning_snapshot
+from cleaning_indicator import CleaningAnalyzer, normalize_settings, record_cleaning, chute_safety, cleaning_snapshot, retain_cycle_index
 import json
 import hashlib
 import csv
@@ -8181,7 +8181,7 @@ def set_silo_settings(
 @app.get("/api/v1/settings/cleaning")
 def get_cleaning_settings_api():
 
-    return cleaning_snapshot(get_cleaning_settings(), datetime.now(timezone.utc))
+    return cleaning_snapshot(get_cleaning_settings(), datetime.now(get_timezone()))
 
 
 @app.post("/api/v1/settings/cleaning")
@@ -8231,6 +8231,11 @@ def get_cleaning_analysis_api():
         logger.exception("Cleaning history analysis unavailable")
         raise HTTPException(status_code=503, detail="Cleaning analysis temporarily unavailable")
     references = analysis.pop("references", {})
+    with state_lock:
+        live = copy.deepcopy(live_data)
+    # Safety is evaluated on every request, even with cached statistics.
+    reference = references.get("grate") or snapshot["components"]["grate"].get("reference")
+    analysis["chute_warning"] = chute_safety(live, reference)
     # Never attach an older calculation to a newly registered cleaning cycle.
     with cleaning_settings_lock:
         if any(cleaning_settings["components"][name].get("last_cleaning") !=
@@ -8244,26 +8249,25 @@ def get_cleaning_analysis_api():
                     and component.get("reference") is None):
                 component["reference"] = reference
                 changed = True
+        for name, result in analysis["components"].items():
+            if name in cleaning_settings["components"]:
+                changed |= retain_cycle_index(cleaning_settings["components"][name], result,
+                                              blocked=(name == "grate" and bool(analysis["chute_warning"])))
         if changed:
             try:
                 save_cleaning_settings()
             except Exception:
                 cleaning_settings.clear()
                 cleaning_settings.update(previous)
-                logger.exception("Could not persist cleaning references")
-                raise HTTPException(status_code=503, detail="Could not save cleaning reference")
-    with state_lock:
-        live = copy.deepcopy(live_data)
-    # Safety is evaluated on every request, even when the statistical result is cached.
-    reference = references.get("grate") or snapshot["components"]["grate"].get("reference")
-    analysis["chute_warning"] = chute_safety(live, reference)
+                logger.exception("Could not persist cleaning reference/index")
+                raise HTTPException(status_code=503, detail="Could not save cleaning reference/index")
     if analysis["chute_warning"]:
         analysis["components"]["grate"].update(
             status="check", percent=None, forecast=None,
             reason=analysis["chute_warning"]["message"])
     analysis["history"] = snapshot["history"]
     # Recompute outside the predictor cache, including during calibration.
-    return cleaning_snapshot(analysis, datetime.now(timezone.utc))
+    return cleaning_snapshot(analysis, datetime.now(get_timezone()))
 
 
 # ============================================================
